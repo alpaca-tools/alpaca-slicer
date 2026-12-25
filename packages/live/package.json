@@ -1,0 +1,9 @@
+{
+  "name": "@alpaca/live",
+  "version": "0.1.0",
+  "private": true,
+  "license": "AGPL-3.0-or-later",
+  "type": "module",
+  "exports": "./src/index.ts",
+  "dependencies": { "@alpaca/formats": "*", "clipper2-wasm": "^0.4.0" }
+}

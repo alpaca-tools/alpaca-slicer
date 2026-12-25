@@ -1,0 +1,122 @@
+/** The pictures inside a sliced file: the printer's screen and Bambu Studio show them. */
+import type { PlateImages } from '@alpaca/formats';
+import * as THREE from 'three';
+import { bedOf } from '../project/import.ts';
+import { itemBox } from '../project/meshes.ts';
+import { app } from '../project/store.ts';
+import type { Project } from '../project/types.ts';
+import { addLights, colorOf, geometryOf, materialFor, partMatrix } from './model.ts';
+
+const SIZE = 512;
+
+let queue: Promise<unknown> = Promise.resolve();
+/** One at a time: they share a renderer that only exists meanwhile. */
+export function plateImages(
+  project: Project,
+  plate: string,
+  ids: Map<string, number> = new Map(),
+): Promise<PlateImages> {
+  const next = queue.then(() => draw(project, plate, ids));
+  queue = next.catch(() => {});
+  return next;
+}
+
+async function png(source: HTMLCanvasElement, size = SIZE): Promise<Uint8Array> {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = size;
+  const c = canvas.getContext('2d')!;
+  c.imageSmoothingQuality = 'high';
+  c.drawImage(source, 0, 0, size, size);
+  const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, 'image/png'));
+  if (!blob) throw new Error('The browser could not draw the picture of the plate.');
+  return new Uint8Array(await blob.arrayBuffer());
+}
+
+async function draw(
+  project: Project,
+  plate: string,
+  ids: Map<string, number>,
+): Promise<PlateImages> {
+  const bed = bedOf(app().catalog!.values('machine', project.printer.preset));
+  const items = project.items.filter((i) => i.plate === plate && i.printable);
+  const renderer = new THREE.WebGLRenderer({
+    antialias: true,
+    alpha: true,
+    preserveDrawingBuffer: true,
+  });
+  renderer.setSize(SIZE, SIZE, false);
+  renderer.setClearColor(0, 0);
+  const scene = new THREE.Scene();
+  const box = new THREE.Box3();
+  const meshes: Array<{ mesh: THREE.Mesh; id: number }> = [];
+  items.forEach((item, i) => {
+    const b = itemBox(item);
+    box.expandByPoint(new THREE.Vector3(...b.min)).expandByPoint(new THREE.Vector3(...b.max));
+    for (const part of item.parts) {
+      if (part.type !== 'part') continue;
+      const mesh = new THREE.Mesh(
+        geometryOf(part.mesh),
+        materialFor(colorOf(project, item, part), 'part', ''),
+      );
+      mesh.matrixAutoUpdate = false;
+      mesh.matrix.copy(partMatrix(item, part));
+      scene.add(mesh);
+      meshes.push({ mesh, id: ids.get(item.id) ?? i + 1 });
+    }
+  });
+  if (box.isEmpty()) box.set(new THREE.Vector3(), new THREE.Vector3(bed.width, bed.depth, 1));
+  try {
+    const center = box.getCenter(new THREE.Vector3());
+    const radius = Math.max(5, box.getSize(new THREE.Vector3()).length() / 2);
+    const camera = new THREE.PerspectiveCamera(28, 1, 1, 5000);
+    camera.up.set(0, 0, 1);
+    addLights(scene, camera);
+    const distance = (radius / Math.sin((14 * Math.PI) / 180)) * 0.98;
+    camera.position.set(-0.55, -1, 0.72).normalize().multiplyScalar(distance).add(center);
+    camera.lookAt(center);
+    renderer.render(scene, camera);
+    const picture = await png(renderer.domElement);
+    const small = await png(renderer.domElement, 128);
+
+    const top = new THREE.OrthographicCamera(
+      -bed.width / 2,
+      bed.width / 2,
+      bed.depth / 2,
+      -bed.depth / 2,
+      1,
+      2000,
+    );
+    top.position.set(bed.width / 2, bed.depth / 2, 1000);
+    top.up.set(0, 1, 0);
+    top.lookAt(bed.width / 2, bed.depth / 2, 0);
+    renderer.render(scene, top);
+    const above = await png(renderer.domElement);
+
+    // The printer looks up a touched object by its colour here, so there must be no blended edges.
+    const flat = new THREE.WebGLRenderer({
+      antialias: false,
+      alpha: true,
+      preserveDrawingBuffer: true,
+    });
+    flat.setSize(SIZE, SIZE, false);
+    flat.setClearColor(0, 0);
+    for (const { mesh, id } of meshes) {
+      const color = new THREE.Color().setRGB(
+        (id & 255) / 255,
+        ((id >> 8) & 255) / 255,
+        ((id >> 16) & 255) / 255,
+        THREE.SRGBColorSpace,
+      );
+      mesh.material = new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide });
+    }
+    flat.render(scene, top);
+    const pick = await png(flat.domElement);
+    for (const { mesh } of meshes) (mesh.material as THREE.Material).dispose();
+    flat.dispose();
+    flat.forceContextLoss();
+    return { plate: picture, small, top: above, pick };
+  } finally {
+    renderer.dispose();
+    renderer.forceContextLoss();
+  }
+}

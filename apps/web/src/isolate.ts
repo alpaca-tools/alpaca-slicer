@@ -1,0 +1,29 @@
+/**
+ * The first visit runs without the service worker, so without threads. It is reloaded once as soon as
+ * the worker can add the headers; later visits have them from the start.
+ */
+const KEY = 'alpaca-isolated';
+const PATIENCE_MS = 8000;
+
+/** Resolves when the page may start. Never, if it is about to reload. */
+export async function isolate(): Promise<void> {
+  if (!import.meta.env.PROD || !('serviceWorker' in navigator)) return;
+  const worker = navigator.serviceWorker;
+  const controlled = new Promise<boolean>((resolve) => {
+    if (worker.controller) resolve(true);
+    worker.addEventListener('controllerchange', () => resolve(true), { once: true });
+    setTimeout(() => resolve(false), PATIENCE_MS);
+  });
+  try {
+    await worker.register(`${import.meta.env.BASE_URL}sw.js`);
+  } catch (e) {
+    console.warn('Without the service worker the app is slower and needs a connection.', e);
+    return;
+  }
+  if (crossOriginIsolated || sessionStorage.getItem(KEY)) return;
+  if (!(await controlled)) return;
+  // Once only: a browser that stays unisolated must not reload forever.
+  sessionStorage.setItem(KEY, '1');
+  location.reload();
+  await new Promise(() => {});
+}

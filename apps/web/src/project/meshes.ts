@@ -1,0 +1,133 @@
+/** Meshes live outside the project: they are large, never change and are shared by copies and undo. */
+import {
+  type Box,
+  boxOf,
+  emptyBox,
+  growBox,
+  type Mat4,
+  type Mesh,
+  multiply,
+} from '@alpaca/formats';
+import type { Item, Quat, Vec3 } from './types.ts';
+
+const meshes = new Map<string, Mesh>();
+let seq = 0;
+
+export const newId = (prefix = 'o'): string =>
+  `${prefix}${(++seq).toString(36)}${Math.random().toString(36).slice(2, 5)}`;
+
+export function addMesh(mesh: Mesh, id = newId('m')): string {
+  meshes.set(id, mesh);
+  return id;
+}
+
+export function getMesh(id: string): Mesh {
+  const m = meshes.get(id);
+  if (!m) throw new Error(`The mesh ${id} is gone.`);
+  return m;
+}
+
+export function matrixOf(position: Vec3, [x, y, z, w]: Quat, [sx, sy, sz]: Vec3): Mat4 {
+  return [
+    (1 - 2 * (y * y + z * z)) * sx,
+    2 * (x * y + z * w) * sx,
+    2 * (x * z - y * w) * sx,
+    0,
+    2 * (x * y - z * w) * sy,
+    (1 - 2 * (x * x + z * z)) * sy,
+    2 * (y * z + x * w) * sy,
+    0,
+    2 * (x * z + y * w) * sz,
+    2 * (y * z - x * w) * sz,
+    (1 - 2 * (x * x + y * y)) * sz,
+    0,
+    ...position,
+    1,
+  ];
+}
+
+export const itemMatrix = (item: Item): Mat4 => matrixOf(item.position, item.rotation, item.scale);
+
+export function quatMultiply(a: Quat, b: Quat): Quat {
+  const [ax, ay, az, aw] = a;
+  const [bx, by, bz, bw] = b;
+  return [
+    aw * bx + ax * bw + ay * bz - az * by,
+    aw * by - ax * bz + ay * bw + az * bx,
+    aw * bz + ax * by - ay * bx + az * bw,
+    aw * bw - ax * bx - ay * by - az * bz,
+  ];
+}
+
+export function axisAngle([x, y, z]: Vec3, degrees: number): Quat {
+  const half = (degrees * Math.PI) / 360;
+  const n = Math.hypot(x, y, z) || 1;
+  const s = Math.sin(half) / n;
+  return [x * s, y * s, z * s, Math.cos(half)];
+}
+
+/** Turns `from` onto `to`; both unit vectors. */
+export function rotationBetween(from: Vec3, to: Vec3): Quat {
+  const dot = from[0] * to[0] + from[1] * to[1] + from[2] * to[2];
+  if (dot < -0.999999) {
+    const axis: Vec3 = Math.abs(from[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
+    const p: Vec3 = [
+      from[1] * axis[2] - from[2] * axis[1],
+      from[2] * axis[0] - from[0] * axis[2],
+      from[0] * axis[1] - from[1] * axis[0],
+    ];
+    return axisAngle(p, 180);
+  }
+  const q: Quat = [
+    from[1] * to[2] - from[2] * to[1],
+    from[2] * to[0] - from[0] * to[2],
+    from[0] * to[1] - from[1] * to[0],
+    1 + dot,
+  ];
+  const n = Math.hypot(...q);
+  return q.map((v) => v / n) as Quat;
+}
+
+/** From a pure rotation, row by row. */
+export function quatFromRows(m: number[]): Quat {
+  const [a, b, c, d, e, f, g, h, i] = m;
+  const t = a + e + i;
+  let q: Quat;
+  if (t > 0) q = [h - f, c - g, d - b, t + 1];
+  else if (a > e && a > i) q = [1 + a - e - i, b + d, c + g, h - f];
+  else if (e > i) q = [b + d, 1 + e - a - i, f + h, c - g];
+  else q = [c + g, f + h, 1 + i - a - e, d - b];
+  const n = Math.hypot(...q) || 1;
+  return q.map((v) => v / n) as Quat;
+}
+
+const boxes = new WeakMap<Item, Box>();
+/** The space the solid parts take up on the bed. */
+export function itemBox(item: Item): Box {
+  let box = boxes.get(item);
+  if (!box) {
+    box = emptyBox();
+    const m = itemMatrix(item);
+    const solid = item.parts.filter((p) => p.type === 'part');
+    for (const p of solid.length ? solid : item.parts)
+      growBox(box, getMesh(p.mesh).positions, multiply(m, p.matrix));
+    boxes.set(item, box);
+  }
+  return box;
+}
+
+export const sizeOf = (b: Box): Vec3 => [
+  b.max[0] - b.min[0],
+  b.max[1] - b.min[1],
+  b.max[2] - b.min[2],
+];
+
+/** Moves the object up or down so that it stands on the bed. */
+export function dropped(item: Item): Item {
+  const lift = itemBox(item).min[2];
+  if (Math.abs(lift) < 1e-5) return item;
+  const [x, y, z] = item.position;
+  return { ...item, position: [x, y, z - lift] };
+}
+
+export const meshBox = (id: string): Box => boxOf(getMesh(id));

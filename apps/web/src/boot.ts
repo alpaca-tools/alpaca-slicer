@@ -1,0 +1,71 @@
+/** Loads the settings catalog, puts the last setup in place and starts the engine. */
+
+import { lastSetup } from './commands/settings.ts';
+import { startSlicing } from './engine/slicing.ts';
+import type { Schema } from './engine/types.ts';
+import { restore, startAutosave } from './project/autosave.ts';
+import { app, set } from './project/store.ts';
+import { Catalog, type PresetBundle } from './settings/catalog.ts';
+import { firstBedType, type Setup } from './settings/resolve.ts';
+
+const DEFAULT_PRINTER = 'Bambu Lab A1 0.4 nozzle';
+
+async function json<T>(path: string): Promise<T> {
+  const r = await fetch(`${import.meta.env.BASE_URL}${path}`);
+  if (!r.ok) throw new Error(`${path}: ${r.status}`);
+  return r.json();
+}
+
+export function startSetup(schema: Schema, catalog: Catalog): Setup {
+  const last = lastSetup();
+  const printer = catalog.find('machine', last.printer) ?? DEFAULT_PRINTER;
+  const fits = (kind: 'process' | 'filament', id: string | undefined) => {
+    const known = catalog.find(kind, id);
+    return known ? catalog.counterpart(kind, known, printer) : null;
+  };
+  const filaments = (last.filaments ?? []).flatMap((f) => {
+    const preset = fits('filament', f.preset);
+    return preset ? [{ preset, color: f.color, changes: {} }] : [];
+  });
+  const beds = schema.options.curr_bed_type?.enumValues ?? [];
+  const bed = [last.bedType, catalog.bedType(printer)].find((b) => b && beds.includes(b));
+  return {
+    printer: { preset: printer, changes: {} },
+    process: {
+      preset: fits('process', last.process) ?? catalog.defaultProcess(printer),
+      changes: {},
+    },
+    filaments: filaments.length
+      ? filaments
+      : [{ preset: catalog.defaultFilament(printer), color: '#FF6A3D', changes: {} }],
+    bedType: bed ?? firstBedType(schema),
+  };
+}
+
+export async function boot() {
+  try {
+    const saved = restore().catch(() => null);
+    const [schema, bundle] = await Promise.all([
+      json<Schema>('engine/schema.json'),
+      json<PresetBundle>('presets/bambu.json'),
+    ]);
+    const catalog = new Catalog(bundle, schema);
+    const fresh = { ...app().project, ...startSetup(schema, catalog) };
+    const old = await saved;
+    // A project that was saved with a preset this version doesn't have would not resolve.
+    const usable =
+      old &&
+      catalog.find('machine', old.printer.preset) &&
+      catalog.find('process', old.process.preset) &&
+      old.filaments.every((f) => catalog.find('filament', f.preset));
+    const project = usable ? old : fresh;
+    set({ schema, catalog, project, plate: project.plates[0].id, ready: true });
+    startAutosave();
+    startSlicing();
+  } catch (e) {
+    console.error(e);
+    set({
+      failure: 'The app could not load its settings. Check your connection and reload the page.',
+    });
+  }
+}

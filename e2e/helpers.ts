@@ -1,0 +1,78 @@
+import { test as base, type Page } from '@playwright/test';
+
+type Triangle = [number, number, number][];
+
+function box(x: number, y: number, z: number, w: number, d: number, h: number): Triangle[] {
+  const v = [0, 1, 2, 3, 4, 5, 6, 7].map((i): [number, number, number] => [
+    x + ((i + 1) & 2 ? w : 0),
+    y + (i & 2 ? d : 0),
+    z + (i & 4 ? h : 0),
+  ]);
+  const faces = [
+    '021',
+    '032',
+    '456',
+    '467',
+    '015',
+    '054',
+    '126',
+    '165',
+    '237',
+    '276',
+    '304',
+    '347',
+  ];
+  return faces.map((f) => [...f].map((c) => v[Number(c)]));
+}
+
+const stl = (triangles: Triangle[]) =>
+  Buffer.from(
+    `solid test\n${triangles
+      .map(
+        (t) =>
+          `facet normal 0 0 0\nouter loop\n${t.map((p) => `vertex ${p.join(' ')}\n`).join('')}endloop\nendfacet\n`,
+      )
+      .join('')}endsolid test\n`,
+  );
+
+/** A plate on a thin leg, so it needs supports. */
+export const table = () => ({
+  name: 'table.stl',
+  mimeType: 'model/stl',
+  buffer: stl([...box(-5, -5, 0, 10, 10, 10.01), ...box(-20, -10, 10, 40, 20, 4)]),
+});
+export const cube = () => ({
+  name: 'cube.stl',
+  mimeType: 'model/stl',
+  buffer: stl(box(0, 0, 0, 20, 20, 20)),
+});
+
+export async function start(page: Page) {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Open file' }).waitFor();
+  await page.waitForFunction(() => (window as any).alpaca);
+}
+
+export async function open(page: Page, file: ReturnType<typeof cube>) {
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Open file' }).click();
+  await (await chooser).setFiles(file);
+  await page.getByText('Print on').waitFor();
+}
+
+export const run = (page: Page, name: string, input: unknown = {}): Promise<any> =>
+  page.evaluate(([n, i]) => (window as any).alpaca.run(n, i), [name, input] as const);
+
+/** Fails a test when the page logs an error. */
+export const test = base.extend<{ quiet: undefined }>({
+  quiet: [
+    async ({ page }, use) => {
+      const errors: string[] = [];
+      page.on('pageerror', (e) => errors.push(e.message));
+      page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+      await use(undefined);
+      if (errors.length) throw new Error(`The page logged errors:\n${errors.join('\n')}`);
+    },
+    { auto: true },
+  ],
+});

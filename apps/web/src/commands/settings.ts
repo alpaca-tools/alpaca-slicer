@@ -1,0 +1,625 @@
+import { z } from 'zod';
+import type { OptionDef } from '../engine/types.ts';
+import { app, commit, notify } from '../project/store.ts';
+import type { Project } from '../project/types.ts';
+import type { PresetKind } from '../settings/catalog.ts';
+import {
+  changedSettings,
+  choiceAt,
+  configOf,
+  isEditable,
+  kindOf,
+  labelOf,
+  placeOf,
+  readable,
+  searchSettings,
+  valueAt,
+  type Where,
+  withSetting,
+} from '../settings/edit.ts';
+import { matters } from '../settings/relevance.ts';
+import { purgePair } from '../settings/resolve.ts';
+import { forgetPreset, savedPresets, savePreset } from '../settings/saved.ts';
+import { entryType, list, parseInput } from '../settings/values.ts';
+import { command } from './registry.ts';
+import { findItem, loaded } from './shared.ts';
+
+function option(key: string): OptionDef {
+  const { schema } = loaded();
+  const def = schema.options[key];
+  if (isEditable(key, def)) return def;
+  const near = searchSettings(schema, key).slice(0, 5);
+  throw new Error(
+    `There is no setting “${key}”.${near.length ? ` Did you mean ${near.join(', ')}?` : ' Use find_settings.'}`,
+  );
+}
+
+const placeInput = {
+  object: z
+    .string()
+    .optional()
+    .describe('Id or name of one object: applies there only, not to the whole print'),
+  part: z.string().optional().describe('Id of a part or modifier of that object'),
+  filament: z
+    .number()
+    .int()
+    .min(1)
+    .optional()
+    .describe('Number of the filament, for filament settings. Leave out for the first one.'),
+};
+
+function whereFor(
+  key: string,
+  def: OptionDef,
+  at: { object?: string; part?: string; filament?: number },
+): Where {
+  if (at.object) {
+    if (def.scope !== 'object')
+      throw new Error(`${labelOf(key, def)} applies to the whole print, not to one object.`);
+    const item = findItem(at.object);
+    if (at.part && !item.parts.some((p) => p.id === at.part))
+      throw new Error(`“${item.name}” has no part ${at.part}.`);
+    return { kind: 'object', object: item.id, part: at.part };
+  }
+  const kind = kindOf(def);
+  return kind === 'filament' ? { kind, slot: (at.filament ?? 1) - 1 } : { kind };
+}
+
+function describe(key: string, where?: Where) {
+  const { schema, catalog, project } = loaded();
+  const def = schema.options[key];
+  const w = where ?? whereFor(key, def, {});
+  const v = valueAt(schema, catalog, project, key, w);
+  return {
+    key,
+    name: labelOf(key, def),
+    value: v.value,
+    ...(v.changed ? { preset_value: v.before } : {}),
+    ...(def.sidetext ? { unit: def.sidetext } : {}),
+  };
+}
+
+export const findSettings = command({
+  name: 'find_settings',
+  title: 'Find settings',
+  description:
+    'Searches the more than 600 print settings by everyday words (“walls”, “bed temperature”, “stringing”) and returns keys, current values, what each does and which values it takes. Use it before change_settings when you are not sure of a key.',
+  input: z.object({ query: z.string().min(1), limit: z.number().int().min(1).max(30).default(8) }),
+  effect: 'none',
+  run({ query, limit }) {
+    const { schema, catalog, project } = loaded();
+    const config = configOf(schema, catalog, project);
+    const keys = searchSettings(schema, query);
+    return {
+      settings: keys.slice(0, limit).map((key) => {
+        const def = schema.options[key];
+        const type = entryType(def.type);
+        return {
+          ...describe(key),
+          about: def.tooltip.split('\n')[0].slice(0, 300),
+          type,
+          ...(type === 'enum' ? { values: def.enumValues } : {}),
+          ...(def.min !== null ? { min: def.min } : {}),
+          ...(def.max !== null ? { max: def.max } : {}),
+          belongs_to: kindOf(def),
+          page: placeOf(key),
+          per_object: def.scope === 'object',
+          ...(matters(key, config) ? {} : { note: 'Has no effect with the current settings.' }),
+        };
+      }),
+      more: Math.max(0, keys.length - limit),
+    };
+  },
+});
+
+export const getSettings = command({
+  name: 'get_settings',
+  title: 'Read settings',
+  description:
+    'Reads settings by key. Without keys it returns everything that was changed from the chosen presets.',
+  input: z.object({ keys: z.array(z.string()).max(50).optional(), ...placeInput }),
+  effect: 'none',
+  run({ keys, ...place }) {
+    if (!keys)
+      return { changed: changedSettings(app().project).map((c) => describe(c.key, c.where)) };
+    return { settings: keys.map((k) => describe(k, whereFor(k, option(k), place))) };
+  },
+});
+
+export const changeSettings = command({
+  name: 'change_settings',
+  title: 'Change settings',
+  description:
+    'Changes one or more settings, for example {"wall_loops": 3, "sparse_infill_density": "25%", "enable_support": true}. Values are checked; nothing changes if one is wrong. With `object` they apply to that object only. The plate is sliced again afterwards. Returns the old and new values.',
+  input: z.object({
+    settings: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])),
+    ...placeInput,
+    merge: z.string().default('').describe('For sliders in the interface; leave out'),
+  }),
+  effect: 'modifies',
+  run({ settings, merge, ...place }) {
+    const s = loaded();
+    const entries = Object.entries(settings);
+    if (!entries.length) throw new Error('Give at least one setting.');
+    let project = s.project;
+    const done = entries.map(([key, input]) => {
+      const def = option(key);
+      const value = parseInput(def, input);
+      const where = whereFor(key, def, place);
+      const old = valueAt(s.schema, s.catalog, project, key, where).value;
+      project = withSetting(s.schema, s.catalog, project, key, value, where);
+      return { key, name: labelOf(key, def), from: old, to: value };
+    });
+    commit(
+      done.length === 1 ? labelOf(done[0].key, s.schema.options[done[0].key]) : 'Settings',
+      project,
+      merge && `${merge}:${entries.map(([k]) => k).join()}`,
+    );
+    const config = configOf(s.schema, s.catalog, project);
+    const idle = done.filter((d) => !matters(d.key, config)).map((d) => d.key);
+    return {
+      changed: done,
+      ...(idle.length
+        ? { note: `${idle.join(', ')} has no effect until the feature it belongs to is on.` }
+        : {}),
+    };
+  },
+});
+
+export const resetSettings = command({
+  name: 'reset_settings',
+  title: 'Reset settings',
+  description:
+    'Puts settings back to the value of the chosen preset: the given keys, or all changes when no keys are given.',
+  input: z.object({ keys: z.array(z.string()).optional(), ...placeInput }),
+  effect: 'modifies',
+  menu: {
+    label: 'Reset all changed settings',
+    when: () => changedSettings(app().project).length > 0,
+  },
+  run({ keys, ...place }) {
+    const s = loaded();
+    let project: Project = s.project;
+    if (keys) {
+      for (const key of keys)
+        project = withSetting(
+          s.schema,
+          s.catalog,
+          project,
+          key,
+          null,
+          whereFor(key, option(key), place),
+        );
+    } else if (place.object) {
+      const item = findItem(place.object);
+      project = {
+        ...project,
+        items: project.items.map((i) => (i.id === item.id ? { ...i, settings: {} } : i)),
+      };
+    } else {
+      project = {
+        ...project,
+        printer: { ...project.printer, changes: {} },
+        process: { ...project.process, changes: {} },
+        filaments: project.filaments.map((f) => ({ ...f, changes: {} })),
+      };
+      notify('All settings are back to the preset.', { undo: true });
+    }
+    commit('Reset settings', project);
+    return { changed: changedSettings(project).map((c) => describe(c.key, c.where)) };
+  },
+});
+
+const KINDS: Record<'printer' | 'quality' | 'filament', PresetKind> = {
+  printer: 'machine',
+  quality: 'process',
+  filament: 'filament',
+};
+
+function presetNames(kind: keyof typeof KINDS, printer: string): string[] {
+  const { catalog } = loaded();
+  const own = savedPresets(KINDS[kind])
+    .filter(
+      (p) =>
+        kind === 'printer' ||
+        catalog.counterpart(KINDS[kind] as 'process', p.parent, printer) === p.parent,
+    )
+    .map((p) => p.name);
+  const system =
+    kind === 'printer'
+      ? catalog.printers().map((p) => p.id)
+      : kind === 'quality'
+        ? catalog.processes(printer).map((p) => p.id)
+        : catalog.filaments(printer).map((f) => f.id);
+  return [...own, ...system];
+}
+
+export const listPresets = command({
+  name: 'list_presets',
+  title: 'List presets',
+  description:
+    'Lists the printers, or the quality presets or filaments that fit the chosen printer. `query` narrows the list.',
+  input: z.object({
+    kind: z.enum(['printer', 'quality', 'filament']),
+    query: z.string().default(''),
+  }),
+  effect: 'none',
+  run({ kind, query }) {
+    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+    const all = presetNames(kind, app().project.printer.preset);
+    const found = all.filter((n) => words.every((w) => n.toLowerCase().includes(w)));
+    return { presets: found.slice(0, 60), more: Math.max(0, found.length - 60) };
+  },
+});
+
+/** A preset by its full name, its short name or words from it. */
+function findPreset(kind: keyof typeof KINDS, name: string, printer: string) {
+  const own = savedPresets(KINDS[kind]).find((p) => p.name === name);
+  if (own) return { preset: own.parent, changes: own.changes };
+  const all = presetNames(kind, printer);
+  const plain = (s: string) =>
+    s
+      .replace(/\s*@.*$/, '')
+      .toLowerCase()
+      .trim();
+  const words = name.toLowerCase().split(/\s+/).filter(Boolean);
+  const hit =
+    all.find((n) => n === name) ??
+    all.find((n) => plain(n) === plain(name)) ??
+    all
+      .filter((n) => words.every((w) => n.toLowerCase().includes(w)))
+      .sort((a, b) => a.length - b.length)[0];
+  if (hit) return { preset: hit, changes: {} };
+  throw new Error(
+    `There is no ${kind} “${name}” here. ${kind === 'printer' ? 'Printers' : 'What fits this printer'}: ${all.slice(0, 25).join('; ')}${all.length > 25 ? '; … (list_presets shows more)' : ''}.`,
+  );
+}
+
+const summary = () => {
+  const { printer, process, filaments, bedType } = app().project;
+  return {
+    printer: printer.preset,
+    quality: process.preset,
+    filaments: filaments.map((f, i) => ({ number: i + 1, preset: f.preset, color: f.color })),
+    plate_type: bedType,
+  };
+};
+
+export const choosePrinter = command({
+  name: 'choose_printer',
+  title: 'Choose printer',
+  description:
+    'Sets the printer and nozzle, for example “Bambu Lab A1 0.4 nozzle”. Quality preset and filaments switch to the ones that fit it; changed settings stay.',
+  input: z.object({ printer: z.string() }),
+  effect: 'modifies',
+  run({ printer }) {
+    const { catalog, project } = loaded();
+    const { preset, changes } = findPreset('printer', printer, '');
+    const was = project.printer.preset;
+    const bedOf = (id: string) => (id ? catalog.values('machine', id).printable_area : []);
+    const next: Project = {
+      ...project,
+      printer: { preset, changes },
+      process: {
+        ...project.process,
+        base: preset === was ? project.process.base : undefined,
+        preset: catalog.counterpart('process', project.process.preset, preset),
+      },
+      filaments: project.filaments.map((f) => ({
+        ...f,
+        base: preset === was ? f.base : undefined,
+        preset: catalog.counterpart('filament', f.preset, preset),
+      })),
+    };
+    const size = (id: string) => {
+      const pts = [bedOf(id) ?? []].flat().map((p) => p.split('x').map(Number));
+      return [Math.max(0, ...pts.map((p) => p[0])), Math.max(0, ...pts.map((p) => p[1]))];
+    };
+    const [a, b] = [size(was), size(preset)];
+    // Keeps everything in the middle of a bed of another size.
+    const items = next.items.map((i) => ({
+      ...i,
+      position: [
+        i.position[0] + (b[0] - a[0]) / 2,
+        i.position[1] + (b[1] - a[1]) / 2,
+        i.position[2],
+      ] as typeof i.position,
+    }));
+    commit('Printer', { ...next, items });
+    remember();
+    return summary();
+  },
+});
+
+export const chooseQuality = command({
+  name: 'choose_quality',
+  title: 'Choose quality',
+  description:
+    'Sets the quality preset, which decides layer height, speeds and strength, for example “0.20mm Standard”. Changed settings stay unless `keep_changes` is false.',
+  input: z.object({ quality: z.string(), keep_changes: z.boolean().default(true) }),
+  effect: 'modifies',
+  run({ quality, keep_changes }) {
+    const { project } = loaded();
+    const found = findPreset('quality', quality, project.printer.preset);
+    const kept = keep_changes ? { ...project.process.changes } : {};
+    // The preset is chosen for its layer height, so an older change must not hide it.
+    delete kept.layer_height;
+    commit('Quality', {
+      ...project,
+      process: { preset: found.preset, changes: { ...kept, ...found.changes } },
+    });
+    remember();
+    return summary();
+  },
+});
+
+const color = z
+  .string()
+  .regex(/^#[0-9a-fA-F]{6}$/, 'A colour looks like #FF8800.')
+  .transform((c) => c.toUpperCase());
+
+export const setFilament = command({
+  name: 'set_filament',
+  title: 'Set filament',
+  description:
+    'Changes the preset or colour of a filament. A number one higher than the last adds a filament (up to 16), for prints in several colours or materials.',
+  input: z.object({
+    number: z.number().int().min(1).max(16).default(1),
+    filament: z
+      .string()
+      .optional()
+      .describe('Preset, for example “Bambu PLA Basic” or “Generic PETG”'),
+    color: color.optional(),
+  }),
+  effect: 'modifies',
+  run({ number, filament, color }) {
+    const { catalog, project } = loaded();
+    const i = number - 1;
+    if (i > project.filaments.length)
+      throw new Error(
+        `There are ${project.filaments.length} filaments; add number ${project.filaments.length + 1} first.`,
+      );
+    const adds = i === project.filaments.length;
+    const base = project.filaments[i] ?? {
+      ...project.filaments[i - 1],
+      preset: project.filaments[i - 1]?.preset ?? catalog.defaultFilament(project.printer.preset),
+      changes: {},
+      color: nextColor(project.filaments.map((f) => f.color)),
+    };
+    const found = filament ? findPreset('filament', filament, project.printer.preset) : null;
+    const next = {
+      ...base,
+      ...(found && found.preset !== base.preset ? { ...found, base: undefined } : {}),
+      ...(color ? { color } : {}),
+    };
+    const filaments = adds
+      ? [...project.filaments, next]
+      : project.filaments.map((f, k) => (k === i ? next : f));
+    commit(adds ? 'Add filament' : 'Filament', { ...project, filaments }, color ? `color${i}` : '');
+    remember();
+    return summary();
+  },
+});
+
+const PALETTE = [
+  '#FFFFFF',
+  '#161616',
+  '#F2502E',
+  '#1E88E5',
+  '#FFC21A',
+  '#00AE42',
+  '#9C6ADE',
+  '#FF8FB1',
+];
+const nextColor = (used: string[]) => PALETTE.find((c) => !used.includes(c)) ?? '#9E9E9E';
+
+export const setPurge = command({
+  name: 'set_purge_volume',
+  title: 'Set purge volume',
+  description:
+    'How much plastic is purged when the filament changes. Volumes are calculated from the colours; less saves plastic and time, too little lets the old colour show. Sets one change (from, to, mm3), or scales all of them (factor); without either, everything is calculated again.',
+  input: z.object({
+    from: z.number().int().min(1).optional().describe('Filament number before the change'),
+    to: z.number().int().min(1).optional().describe('Filament number after it'),
+    mm3: z.number().min(0).max(1500).nullable().optional().describe('null: as calculated'),
+    factor: z.number().min(0).max(3).optional().describe('1 is as calculated'),
+  }),
+  effect: 'modifies',
+  run({ from, to, mm3, factor }) {
+    const { schema, catalog, project } = loaded();
+    const { filaments } = project;
+    const volumes = { ...project.purge?.volumes };
+    let next = factor ?? project.purge?.factor ?? 1;
+    if (from !== undefined || to !== undefined) {
+      const [a, b] = [filaments[(from ?? 0) - 1], filaments[(to ?? 0) - 1]];
+      if (!a || !b || a === b || mm3 === undefined)
+        throw new Error(
+          `One change needs from and to (two of the ${filaments.length} filaments) and mm3.`,
+        );
+      if (mm3 === null) delete volumes[purgePair(a, b)];
+      else volumes[purgePair(a, b)] = mm3;
+    } else if (factor === undefined) {
+      for (const k of Object.keys(volumes)) delete volumes[k];
+      next = 1;
+    }
+    const purge = {
+      ...(next !== 1 && { factor: next }),
+      ...(Object.keys(volumes).length && { volumes }),
+    };
+    commit(
+      'Purge volume',
+      { ...project, purge: Object.keys(purge).length ? purge : undefined },
+      `purge${from}>${to}`,
+    );
+    const flat = list(configOf(schema, catalog, app().project).flush_volumes_matrix).map(Number);
+    const n = filaments.length;
+    return {
+      factor: next,
+      mm3_from_row_to_column: filaments.map((_, i) => flat.slice(i * n, i * n + n)),
+    };
+  },
+});
+
+export const removeFilament = command({
+  name: 'remove_filament',
+  title: 'Remove filament',
+  description:
+    'Removes a filament by its number. Objects that used it switch to the first one; higher numbers move down by one.',
+  input: z.object({ number: z.number().int().min(1) }),
+  effect: 'modifies',
+  run({ number }) {
+    const { project } = app();
+    if (project.filaments.length < 2) throw new Error('A print needs at least one filament.');
+    if (number > project.filaments.length)
+      throw new Error(`There are ${project.filaments.length} filaments.`);
+    const move = (s: Record<string, string>): Record<string, string> => {
+      const n = Number(s.extruder);
+      if (!n || n < number) return s;
+      return { ...s, extruder: String(n === number ? 1 : n - 1) };
+    };
+    commit('Remove filament', {
+      ...project,
+      filaments: project.filaments.filter((_, i) => i !== number - 1),
+      items: project.items.map((i) => ({
+        ...i,
+        settings: move(i.settings),
+        parts: i.parts.map((p) => ({ ...p, settings: move(p.settings) })),
+      })),
+    });
+    return summary();
+  },
+});
+
+export const assignFilament = command({
+  name: 'assign_filament',
+  title: 'Assign filament',
+  description: 'Prints an object, or one part of it, with the filament of the given number.',
+  input: z.object({
+    object: z.string().describe('Id or name of the object'),
+    part: z.string().optional().describe('Id of a part of the object'),
+    number: z.number().int().min(1),
+  }),
+  effect: 'modifies',
+  run({ object, part, number }) {
+    const { project } = app();
+    const item = findItem(object);
+    if (number > project.filaments.length)
+      throw new Error(
+        `There are ${project.filaments.length} filaments. Add one with set_filament.`,
+      );
+    if (part && !item.parts.some((p) => p.id === part))
+      throw new Error(`“${item.name}” has no part ${part}.`);
+    const extruder = String(number);
+    commit('Assign filament', {
+      ...project,
+      items: project.items.map((i) =>
+        i.id !== item.id
+          ? i
+          : part
+            ? {
+                ...i,
+                parts: i.parts.map((p) =>
+                  p.id === part ? { ...p, settings: { ...p.settings, extruder } } : p,
+                ),
+              }
+            : {
+                ...i,
+                settings: { ...i.settings, extruder },
+                parts: i.parts.map((p) => {
+                  const { extruder: _, ...settings } = p.settings;
+                  return { ...p, settings };
+                }),
+              },
+      ),
+    });
+    return { object: item.name, filament: number, color: project.filaments[number - 1].color };
+  },
+});
+
+export const choosePlateType = command({
+  name: 'choose_plate_type',
+  title: 'Choose plate',
+  description:
+    'Sets which build plate is on the printer, for example “Textured PEI Plate”. It decides the bed temperature.',
+  input: z.object({ plate_type: z.string() }),
+  effect: 'modifies',
+  run({ plate_type }) {
+    const { schema, project } = loaded();
+    const bedType = parseInput(schema.options.curr_bed_type, plate_type);
+    commit('Plate', { ...project, bedType });
+    remember();
+    return summary();
+  },
+});
+
+export const savePresetAs = command({
+  name: 'save_preset',
+  title: 'Save preset',
+  description:
+    'Saves the current quality, filament or printer settings with their changes under a name of your own, in this browser.',
+  input: z.object({
+    kind: z.enum(['printer', 'quality', 'filament']),
+    name: z.string().trim().min(1).max(80),
+    filament: z.number().int().min(1).default(1).describe('Which filament, for kind “filament”'),
+  }),
+  effect: 'modifies',
+  run({ kind, name, filament }) {
+    const { catalog, project } = loaded();
+    if (catalog.find(KINDS[kind], name)) throw new Error('A built-in preset has that name.');
+    const where: Where =
+      kind === 'filament'
+        ? { kind, slot: filament - 1 }
+        : { kind: kind === 'quality' ? 'process' : 'printer' };
+    const c = choiceAt(project, where);
+    savePreset({ kind: KINDS[kind], name, parent: c.preset, changes: { ...c.base, ...c.changes } });
+    notify(`Saved as “${name}”.`);
+    return { saved: name };
+  },
+});
+
+export const deletePreset = command({
+  name: 'delete_preset',
+  title: 'Delete preset',
+  description: 'Deletes a preset that was saved with save_preset. Built-in presets stay.',
+  input: z.object({ kind: z.enum(['printer', 'quality', 'filament']), name: z.string() }),
+  effect: 'modifies',
+  run({ kind, name }) {
+    if (!savedPresets(KINDS[kind]).some((p) => p.name === name))
+      throw new Error(`There is no saved preset “${name}”.`);
+    forgetPreset(KINDS[kind], name);
+    return { deleted: name };
+  },
+});
+
+const LAST = 'alpaca-setup';
+/** Printer, filament and plate stay as they were for the next visit. */
+function remember() {
+  const { printer, process, filaments, bedType } = app().project;
+  const slim = filaments.map(({ preset, color }) => ({ preset, color }));
+  try {
+    localStorage.setItem(
+      LAST,
+      JSON.stringify({
+        printer: printer.preset,
+        process: process.preset,
+        filaments: slim,
+        bedType,
+      }),
+    );
+  } catch {}
+}
+
+export function lastSetup(): {
+  printer?: string;
+  process?: string;
+  filaments?: Array<{ preset: string; color: string }>;
+  bedType?: string;
+} {
+  try {
+    return JSON.parse(localStorage.getItem(LAST) ?? '{}');
+  } catch {
+    return {};
+  }
+}
+
+export { readable };

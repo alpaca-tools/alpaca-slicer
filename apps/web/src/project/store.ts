@@ -1,0 +1,176 @@
+/** The app's state. Only commands change the project; the interface and agents both go through them. */
+import { create } from 'zustand';
+import type { Schema, SliceReport, SliceResult } from '../engine/types.ts';
+import type { Catalog } from '../settings/catalog.ts';
+import type { Item, Plate, Project } from './types.ts';
+
+export type Mode = 'prepare' | 'preview';
+export type Tool = 'move' | 'rotate' | 'scale' | 'face' | 'paint' | 'cut' | null;
+export type ColorBy = 'feature' | 'filament' | 'speed' | 'height' | 'width' | 'time';
+
+export interface PlateResult {
+  /** What was sliced; a result for an older state is replaced as soon as the new one is there. */
+  key: string;
+  exact: SliceResult | null;
+  live: import('@alpaca/formats').Toolpath | null;
+  error: { message: string; report: SliceReport | null } | null;
+}
+
+export interface Paint {
+  layer: 'support' | 'seam' | 'color' | 'fuzzy';
+  brush: 'circle' | 'sphere' | 'fill' | 'bucket' | 'height';
+  radius: number;
+  angle: number;
+  /** 0 erases; 1 enforces or is filament 1, 2 blocks or is filament 2, … */
+  state: number;
+}
+
+export interface State {
+  ready: boolean;
+  /** Why the app can't start, in words for the user. */
+  failure: string | null;
+  schema: Schema | null;
+  catalog: Catalog | null;
+  project: Project;
+  past: Array<{ label: string; project: Project }>;
+  future: Array<{ label: string; project: Project }>;
+  plate: string;
+  selection: string[];
+  /** A part inside the one selected object. */
+  part: string | null;
+  mode: Mode;
+  tool: Tool;
+  paint: Paint;
+  cut: { height: number; axis: 0 | 1 | 2; keep: 'both' | 'upper' | 'lower'; connectors: boolean };
+  colorBy: ColorBy;
+  /** Shown layers, 0-based and inclusive; null is "to the end". */
+  layers: { from: number; to: number | null };
+  /** Share of the topmost layer's moves that are shown. */
+  progress: number;
+  hidden: string[];
+  results: Record<string, PlateResult>;
+  /** The prime tower of each plate that prints one. */
+  towers: Record<string, import('../engine/tower.ts').Tower | null>;
+  job: { plate: string; percent: number; message: string } | null;
+  engine: 'loading' | 'ready' | 'failed';
+  autoSlice: boolean;
+  panel: 'settings' | 'filaments' | null;
+  settingsQuery: string;
+  palette: boolean;
+  notice: { id: number; text: string; undo?: boolean; error?: boolean } | null;
+}
+
+export const emptyProject = (): Project => ({
+  name: '',
+  items: [],
+  plates: [{ id: 'p1', name: '', events: [] }],
+  printer: { preset: '', changes: {} },
+  process: { preset: '', changes: {} },
+  filaments: [],
+  bedType: 'Textured PEI Plate',
+});
+
+export const useApp = create<State>(() => ({
+  ready: false,
+  failure: null,
+  schema: null,
+  catalog: null,
+  project: emptyProject(),
+  past: [],
+  future: [],
+  plate: 'p1',
+  selection: [],
+  part: null,
+  mode: 'prepare',
+  tool: null,
+  paint: { layer: 'support', brush: 'circle', radius: 2, angle: 30, state: 1 },
+  cut: { height: 0, axis: 2, keep: 'both', connectors: false },
+  colorBy: 'feature',
+  layers: { from: 0, to: null },
+  progress: 1,
+  hidden: ['Travel'],
+  results: {},
+  towers: {},
+  job: null,
+  engine: 'loading',
+  autoSlice: true,
+  panel: null,
+  settingsQuery: '',
+  palette: false,
+  notice: null,
+}));
+
+export const app = () => useApp.getState();
+export const set = useApp.setState;
+
+const LIMIT = 100;
+let merge = '';
+
+/**
+ * Replaces the project and remembers the old one. Changes with the same `merge` key in a row, like the
+ * steps of one drag, count as one.
+ */
+export function commit(label: string, project: Project, mergeKey = '') {
+  const s = app();
+  if (project === s.project) return;
+  const joins = mergeKey !== '' && mergeKey === merge && s.past.length > 0;
+  merge = mergeKey;
+  set({
+    project,
+    past: joins ? s.past : [...s.past.slice(1 - LIMIT), { label, project: s.project }],
+    future: [],
+    ...stillThere(project, s),
+  });
+}
+
+/** Ends a series of merged changes. */
+export const settle = () => {
+  merge = '';
+};
+
+function stillThere(project: Project, s: State) {
+  const ids = new Set(project.items.map((i) => i.id));
+  const selection = s.selection.filter((id) => ids.has(id));
+  const plate = project.plates.some((p) => p.id === s.plate) ? s.plate : project.plates[0].id;
+  const parts = project.items.find((i) => i.id === selection[0])?.parts ?? [];
+  return {
+    selection: selection.length === s.selection.length ? s.selection : selection,
+    plate,
+    part: parts.some((p) => p.id === s.part) ? s.part : null,
+  };
+}
+
+export function step(back: boolean): string | null {
+  const s = app();
+  const from = back ? s.past : s.future;
+  const entry = from[from.length - 1];
+  if (!entry) return null;
+  merge = '';
+  const other = { label: entry.label, project: s.project };
+  set({
+    project: entry.project,
+    past: back ? s.past.slice(0, -1) : [...s.past, other],
+    future: back ? [...s.future, other] : s.future.slice(0, -1),
+    ...stillThere(entry.project, s),
+  });
+  return entry.label;
+}
+
+export const itemsOn = (project: Project, plate: string): Item[] =>
+  project.items.filter((i) => i.plate === plate);
+
+export function plateOf(project: Project, id: string): Plate {
+  const p = project.plates.find((x) => x.id === id);
+  if (!p) throw new Error('There is no such plate.');
+  return p;
+}
+
+export function changeItems(project: Project, ids: string[], fn: (item: Item) => Item): Project {
+  const wanted = new Set(ids);
+  return { ...project, items: project.items.map((i) => (wanted.has(i.id) ? fn(i) : i)) };
+}
+
+let notices = 0;
+export function notify(text: string, opts: { undo?: boolean; error?: boolean } = {}) {
+  set({ notice: { id: ++notices, text, ...opts } });
+}

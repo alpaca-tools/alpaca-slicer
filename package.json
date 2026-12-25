@@ -1,0 +1,30 @@
+{
+  "name": "alpaca-slicer",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A fast 3D-printing slicer that runs entirely in your browser, for people and for agents.",
+  "license": "AGPL-3.0-or-later",
+  "author": "Jonathan Hornung",
+  "repository": { "type": "git", "url": "git+https://github.com/alpaca-tools/alpaca-slicer.git" },
+  "type": "module",
+  "workspaces": ["apps/*", "packages/*"],
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "engine": "node scripts/fetch-engine.ts",
+    "dev": "npm run dev -w @alpaca/web",
+    "build": "npm run build -w @alpaca/web",
+    "preview": "npm run preview -w @alpaca/web",
+    "typecheck": "tsc --noEmit",
+    "lint": "biome check .",
+    "format": "biome check --write .",
+    "test": "vitest run",
+    "test:e2e": "playwright test"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.12",
+    "@playwright/test": "^1.66.1",
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  }
+}
