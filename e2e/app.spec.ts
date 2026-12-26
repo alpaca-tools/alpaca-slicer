@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { expect } from '@playwright/test';
 import { strFromU8, unzipSync } from 'fflate';
-import { cube, open, run, sliced, start, still, table, test } from './helpers.ts';
+import { cube, house, open, run, sliced, start, still, table, test } from './helpers.ts';
 
 test('opens a file, slices it with threads and saves it for the printer', async ({ page }) => {
   await start(page);
@@ -38,6 +38,29 @@ test('a changed word changes the print', async ({ page }) => {
   expect(after.filament_g).toBeGreaterThan(before.filament_g);
   await page.keyboard.press('ControlOrMeta+z');
   await expect(page.getByRole('button', { name: 'no supports' })).toBeVisible();
+});
+
+test('lets the layers follow the shape', async ({ page }) => {
+  await start(page);
+  await open(page, house());
+  const plain = await run(page, 'slice');
+  const word = page.getByTitle('Choose layer height and quality');
+  await expect(word).toHaveText('0.20 mm');
+  await word.click();
+  await page.getByRole('switch', { name: 'Variable layer height' }).click();
+  await expect(word).toHaveText(/^0\.1\d–0\.28 mm$/);
+  const layers = async () => (await run(page, 'get_project')).plates[0].objects[0].layers.count;
+  const middle = await layers();
+  // Pulled to the fine end, step by step.
+  await page.getByRole('slider', { name: 'Finer or faster' }).focus();
+  await page.keyboard.press('Home');
+  await expect.poll(layers).toBeGreaterThan(middle);
+  const fine = await run(page, 'slice');
+  expect(fine.layers).toBe(await layers());
+  expect(fine.layers).not.toBe(plain.layers);
+  expect(Math.abs(fine.filament_g / plain.filament_g - 1)).toBeLessThan(0.1);
+  await page.getByRole('switch', { name: 'Variable layer height' }).click();
+  await expect(word).toHaveText('0.20 mm');
 });
 
 test('paints with the mouse and prints in both colours', async ({ page }) => {

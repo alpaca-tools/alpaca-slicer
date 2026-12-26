@@ -4,6 +4,7 @@ import type { MainModule } from 'clipper2-wasm/dist/clipper2z';
 import { type Area, areaOf, islandsOf, Memo, NOTHING } from './area.ts';
 import { Clip, type Raw } from './clip.ts';
 import { BLOCK, Body, lighter } from './cut.ts';
+import { layersOf } from './heights.ts';
 import { type FillPlace, familiesOf, fillArea, type Stroke } from './infill.ts';
 import { arrange, type Loop, type Seam } from './order.ts';
 import {
@@ -12,7 +13,6 @@ import {
   type LiveJob,
   type LiveObject,
   type LivePart,
-  layersOf,
   nameOf,
   num,
   on,

@@ -26,7 +26,15 @@ import { purgePair } from '../settings/resolve.ts';
 import { forgetPreset, savedPresets, savePreset } from '../settings/saved.ts';
 import { entryType, list, parseInput } from '../settings/values.ts';
 import { command } from './registry.ts';
-import { findItem, findPart, loaded, names, objectsInput, targets } from './shared.ts';
+import {
+  describeLayers,
+  findItem,
+  findPart,
+  loaded,
+  names,
+  objectsInput,
+  targets,
+} from './shared.ts';
 
 function option(key: string): OptionDef {
   const { schema } = loaded();
@@ -373,6 +381,46 @@ export const chooseQuality = command({
     });
     remember();
     return summary();
+  },
+});
+
+export const varyLayerHeight = command({
+  name: 'vary_layer_height',
+  title: 'Variable layer height',
+  description:
+    'Lets the height of the layers follow the shape of the objects: thin layers where a surface slopes, so that its steps hardly show, and thick ones where walls are upright. `pace` goes from 0, the finest, over 0.5 to 1, the fastest. Objects with a layer height of their own keep it. `on: false` makes all layers the same height again. Returns how thin and thick the layers of each object get; slice tells what it means for the time.',
+  input: z.object({
+    on: z.boolean().default(true),
+    pace: z.number().min(0).max(1).optional().describe('0.5 when left out the first time'),
+    merge: z.string().default('').describe('For sliders in the interface; leave out'),
+  }),
+  effect: 'modifies',
+  menu: {
+    label: 'Vary the layer height',
+    when: () => app().project.items.length > 0 && app().project.adaptive === undefined,
+  },
+  run({ on, pace, merge }) {
+    const { project } = loaded();
+    const { adaptive, ...rest } = project;
+    const to = on ? (pace ?? adaptive ?? 0.5) : undefined;
+    // Heights that a file brought along make way for the new ones.
+    const brought = project.items.some((i) => i.layerHeights);
+    const items = brought ? project.items.map(({ layerHeights, ...item }) => item) : project.items;
+    if (to !== adaptive || brought)
+      commit(
+        on ? 'Variable layer height' : 'Even layers',
+        { ...rest, items, ...(on ? { adaptive: to } : {}) },
+        merge,
+      );
+    const now = app().project;
+    return {
+      on,
+      ...(on ? { pace: now.adaptive } : {}),
+      objects: now.items.flatMap((i) => {
+        const layers = describeLayers(i);
+        return layers ? [{ name: i.name, layers }] : [];
+      }),
+    };
   },
 });
 

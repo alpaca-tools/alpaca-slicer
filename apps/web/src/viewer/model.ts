@@ -1,12 +1,15 @@
 /** Objects as three.js draws them; shared by the main view and the pictures for the printer. */
 import type { PaintLayer, PartType } from '@alpaca/formats';
 import * as THREE from 'three';
-import type { Config } from '../engine/types.ts';
+import { endsOn } from '../engine/layers.ts';
+import type { Schema } from '../engine/types.ts';
 import { eventsOn, heeded } from '../project/events.ts';
 import { slotOf } from '../project/filaments.ts';
 import { getMesh, partOnPlate } from '../project/meshes.ts';
 import type { Item, Part, Project } from '../project/types.ts';
-import { num } from '../settings/values.ts';
+import type { Catalog } from '../settings/catalog.ts';
+import { configOf } from '../settings/edit.ts';
+import { ramp } from './colors.ts';
 
 const geometries = new Map<string, THREE.BufferGeometry>();
 export function geometryOf(mesh: string): THREE.BufferGeometry {
@@ -36,15 +39,16 @@ export const colorOf = (project: Project, item: Item, part: Part): string =>
  * Where a plate goes on with other filaments: heights with their colours, to put after the colour of a
  * part, like `|10.2|#ffffff`.
  */
-export function bandsOf(project: Project, plate: string, config: Config): string {
+export function bandsOf(project: Project, plate: string, schema: Schema, catalog: Catalog): string {
   const events = eventsOn(project, plate);
   if (!events.length) return '';
   const items = project.items.filter((i) => i.plate === plate && i.printable);
   // The engine knows an event by the top of the layer that it comes before.
-  const layer = num(config.layer_height, 0, 0.2);
-  return heeded(events, items, config)
+  const ends = endsOn(project, plate, schema, catalog);
+  const bottom = (top: number) => ends.findLast((z) => z < top - 1e-4) ?? 0;
+  return heeded(events, items, configOf(schema, catalog, project))
     .filter((e) => e.type === 'tool_change')
-    .map((e) => `|${e.z - layer}|${project.filaments[(e.extruder ?? 1) - 1]?.color ?? '#9e9e9e'}`)
+    .map((e) => `|${bottom(e.z)}|${project.filaments[(e.extruder ?? 1) - 1]?.color ?? '#9e9e9e'}`)
     .join('');
 }
 
@@ -113,6 +117,65 @@ function addBands(m: THREE.Material, bands: string[]) {
   };
 }
 
+interface Tint {
+  map: THREE.DataTexture;
+  /** How far up the colours go, in mm. */
+  top: { value: number };
+}
+
+const tints = new Map<string, Tint>();
+const SHADES = 1024;
+/**
+ * Colours for an object by how thick its layers are, from `least` to `most`. The result goes after the
+ * colour of its parts. Later colours for the same object show without any more ado.
+ */
+export function tintBy(id: string, ends: number[], [least, most]: [number, number]): string {
+  let tint = tints.get(id);
+  if (!tint) {
+    const map = new THREE.DataTexture(new Uint8Array(SHADES * 4), SHADES, 1);
+    map.colorSpace = THREE.SRGBColorSpace;
+    map.minFilter = map.magFilter = THREE.LinearFilter;
+    tint = { map, top: { value: 1 } };
+    tints.set(id, tint);
+  }
+  const top = ends[ends.length - 1] ?? 1;
+  const { data } = tint.map.image;
+  for (let i = 0, layer = 0; i < SHADES; i++) {
+    const z = ((i + 0.5) / SHADES) * top;
+    while (layer < ends.length - 1 && ends[layer] < z) layer++;
+    const height = ends[layer] - (ends[layer - 1] ?? 0);
+    const c = ramp((height - least) / (most - least || 1));
+    data!.set([c >> 16, (c >> 8) & 255, c & 255, 255], i * 4);
+  }
+  tint.map.needsUpdate = true;
+  tint.top.value = top;
+  return `^${id}`;
+}
+
+function addTint(m: THREE.Material, { map, top }: Tint) {
+  m.customProgramCacheKey = () => 'tint';
+  m.onBeforeCompile = (shader) => {
+    shader.uniforms.tint = { value: map };
+    shader.uniforms.tintTop = top;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying float vHeight;')
+      .replace(
+        '#include <project_vertex>',
+        '#include <project_vertex>\nvHeight = (modelMatrix * vec4(transformed, 1.0)).z;',
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        '#include <common>\nvarying float vHeight;\nuniform sampler2D tint;\nuniform float tintTop;',
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        diffuseColor.rgb = texture2D(tint, vec2(vHeight / tintTop, 0.5)).rgb;`,
+      );
+  };
+}
+
 /** Tints what faces down and is less steep than so many degrees, unless it lies on the plate. */
 function addOverhangs(m: THREE.Material, degrees: number) {
   const color = new THREE.Color(OVERHANG);
@@ -142,7 +205,7 @@ function addOverhangs(m: THREE.Material, degrees: number) {
 
 /** What a surface looks like. */
 export interface Style {
-  /** May have bands or the angle of overhangs (see above) after it. */
+  /** May have bands, a tint or the angle of overhangs (see above) after it. */
   color: string;
   type: PartType;
   look: Look;
@@ -158,8 +221,9 @@ export function materialFor({ color, type, look: state, level = 0, half }: Style
   let m = materials.get(key);
   if (m) return m;
   const helper = type !== 'part';
-  const [base, ...bands] = color.replace(/~.*/, '').split('|');
+  const [base, ...bands] = color.replace(/[~^].*/, '').split('|');
   const steep = /~(.+)/.exec(color);
+  const tint = tints.get(/\^(.+)/.exec(color)?.[1] ?? '');
   m = new THREE.MeshStandardMaterial({
     color: helper ? new THREE.Color(HELPERS[type]) : visible(base),
     flatShading: true,
@@ -181,7 +245,8 @@ export function materialFor({ color, type, look: state, level = 0, half }: Style
     polygonOffsetUnits: -4 * level,
     clippingPlanes: half ? [HALVES[half]] : null,
   });
-  if (!helper && steep) addOverhangs(m, Number(steep[1]));
+  if (!helper && tint) addTint(m, tint);
+  else if (!helper && steep) addOverhangs(m, Number(steep[1]));
   else if (!helper) addBands(m, bands);
   if (state === 'outside') {
     m.emissive.set('#d3202a');

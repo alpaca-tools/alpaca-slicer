@@ -6,6 +6,8 @@ import { cutFace, cutRange, cutting, moveCut, placeConnectors, turnCut } from '.
 import { layFlat, movePrimeTower, placeObject, selectObjects } from '../commands/objects.ts';
 import { placePart } from '../commands/parts.ts';
 import { act } from '../commands/registry.ts';
+import { limitsFor } from '../engine/heights.ts';
+import { endsOf } from '../engine/layers.ts';
 import { colorByOf, shownPreview } from '../engine/preview.ts';
 import { type Frame, frameOf, reframed } from '../project/frame.ts';
 import { type Bed, bedOf } from '../project/import.ts';
@@ -20,7 +22,7 @@ import { BedView } from './bed.ts';
 import { colorizer } from './colors.ts';
 import { CutView } from './cut.ts';
 import { type Grip, Grips } from './grips.ts';
-import { addLights, BARE, bandsOf, colorOf, inksOf, type Look } from './model.ts';
+import { addLights, BARE, bandsOf, colorOf, inksOf, type Look, tintBy } from './model.ts';
 import { Painter } from './painter.ts';
 import { PartView } from './part.ts';
 import { ToolpathView } from './toolpath.ts';
@@ -306,6 +308,7 @@ export class Viewer {
       s.part !== before.part ||
       s.mode !== before.mode ||
       s.tool !== before.tool ||
+      s.peek !== before.peek ||
       s.paint.layer !== before.paint.layer ||
       s.results !== before.results ||
       s.live !== before.live
@@ -339,10 +342,15 @@ export class Viewer {
     const filaments = s.project.filaments.map((f) => f.color).join();
     const { schema, catalog } = s;
     const config = schema && catalog ? configOf(schema, catalog, s.project) : {};
-    const bands = bandsOf(s.project, s.plate, config);
+    const bands = schema && catalog ? bandsOf(s.project, s.plate, schema, catalog) : '';
     this.bands = bands;
     const least = layer === 'support' ? `~${num(config.support_threshold_angle) || 30}` : '';
     const bare = layer === 'color' ? '' : BARE + least;
+    const { least: thin, most: thick } = limitsFor(config);
+    const tintOf = (item: Item) =>
+      s.peek && !ghost && schema && catalog
+        ? BARE + tintBy(item.id, endsOf(item, s.project, schema, catalog), [thin, thick])
+        : '';
     // Whoever paints, or looks for a side to lay flat, means the surface of the print.
     const surface = s.tool === 'paint' || s.tool === 'face';
     const gone = new Set(this.shown.keys());
@@ -356,7 +364,8 @@ export class Viewer {
             ? 'outside'
             : '';
       const inside = s.selection.includes(item.id) ? (s.part ?? 'all') : '';
-      const key = `${look}|${layer}|${filaments}${bands}${bare}|${surface}|${inside}`;
+      const tint = tintOf(item);
+      const key = `${look}|${layer}|${filaments}${bands}${bare}${tint}|${surface}|${inside}`;
       const old = this.shown.get(item.id);
       if (old && old.item === item && old.key === key) continue;
       const group = old?.group ?? new THREE.Group();
@@ -379,8 +388,14 @@ export class Viewer {
         const coat = this.painter.coatOf(part, layer);
         const solid = part.type === 'part';
         const shine = inside && (part.id === inside ? 'chosen' : 'seen');
-        const color = bare || colorOf(s.project, item, part) + bands;
-        view.show(part, { color, look: solid ? look : look || shine, coat, inks, rank });
+        const color = tint || bare || colorOf(s.project, item, part) + bands;
+        view.show(part, {
+          color,
+          look: solid ? look : look || shine,
+          coat,
+          inks: tint ? () => tint : inks,
+          rank,
+        });
         view.object.visible = solid || !surface;
       }
       for (const id of left) {

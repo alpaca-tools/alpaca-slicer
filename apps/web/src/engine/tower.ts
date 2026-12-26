@@ -2,16 +2,14 @@
  * The prime tower: which filaments a plate needs, how large its tower gets, and where it can stand. The
  * engine knows the size and the edge of the bed; keeping clear of the objects is done here.
  */
-import { paintStates } from '@alpaca/formats';
-import { LINE_FILAMENTS } from '../project/filaments.ts';
 import { bedOf } from '../project/import.ts';
 import { itemBox } from '../project/meshes.ts';
 import type { Project } from '../project/types.ts';
 import type { Catalog } from '../settings/catalog.ts';
-import { at, bool, list, num } from '../settings/values.ts';
+import { num } from '../settings/values.ts';
 import { engineTool } from './client.ts';
-import { jobFor, jobKey, printed } from './job.ts';
-import type { Config, Schema, SliceJob } from './types.ts';
+import { filamentsOf, hasTower, jobFor, jobKey, printed } from './job.ts';
+import type { Schema } from './types.ts';
 
 type Point = [number, number];
 
@@ -25,38 +23,6 @@ export interface Tower {
   /** False when there is no room for it on the plate. */
   fits: boolean;
 }
-
-const SUPPORT = ['support_filament', 'support_interface_filament'];
-
-/** The filaments that a plate prints with, starting at 1. */
-export function filamentsOf(job: SliceJob): number[] {
-  const count = list(job.config.filament_colour).length || 1;
-  const used = new Set<number>();
-  const add = (v: unknown) => {
-    const n = Number(v);
-    if (n >= 1 && n <= count) used.add(n);
-  };
-  for (const o of job.objects) {
-    const own = (key: string) => at(o.config[key]) ?? at(job.config[key]);
-    const base = at(o.config.extruder) || '1';
-    for (const p of o.parts) {
-      if (p.type !== 'part' && p.type !== 'modifier') continue;
-      if (p.type === 'part' || p.config.extruder) add(at(p.config.extruder) || base);
-      const states = new Set<number>();
-      for (const [, code] of p.paint?.color ?? []) paintStates(code, states);
-      for (const s of states) add(s);
-    }
-    for (const key of LINE_FILAMENTS) add(own(key));
-    if (own('enable_support') === '1' || Number(own('raft_layers')) > 0)
-      for (const key of SUPPORT) add(own(key));
-  }
-  for (const e of job.customGcodes ?? []) if (e.type === 'tool_change') add(e.extruder);
-  return [...used].sort((a, b) => a - b);
-}
-
-const mayPrint = (config: Config, filaments: number[]) =>
-  bool(config.enable_prime_tower) &&
-  (filaments.length > 1 || /smooth/i.test(at(config.timelapse_type) ?? ''));
 
 /** Room between the tower and an object, for its brim and the nozzle. */
 const CLEAR = 3;
@@ -115,12 +81,12 @@ export async function placeTower(
 ): Promise<Tower | null> {
   const job = jobFor(project, plate, schema, catalog);
   const filaments = filamentsOf(job);
-  if (!mayPrint(job.config, filaments)) return null;
+  if (!hasTower(job.config, filaments)) return null;
   const items = printed(project, plate);
   const boxes = items.map(itemBox);
-  const heights = items.flatMap((i) => [
-    num(i.settings.layer_height ?? job.config.layer_height),
-    ...(i.layerHeights ?? []).filter((_, k) => k % 2 === 1),
+  const heights = job.objects.flatMap((o) => [
+    num(o.config.layer_height ?? job.config.layer_height),
+    ...(o.layerHeightProfile ?? []).filter((_, k) => k % 2 === 1),
   ]);
   const args = {
     config: job.config,

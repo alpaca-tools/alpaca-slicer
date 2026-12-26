@@ -47,6 +47,27 @@ export const cube = () => ({
   buffer: stl(box(0, 0, 0, 20, 20, 20)),
 });
 
+/** A cube with a flat pointed roof, so that thin layers are of use. */
+export const house = () => ({
+  name: 'house.stl',
+  mimeType: 'model/stl',
+  buffer: stl([
+    ...box(0, 0, 0, 20, 20, 12).filter((_, i) => i !== 2 && i !== 3),
+    ...[
+      [0, 0, 20, 0],
+      [20, 0, 20, 20],
+      [20, 20, 0, 20],
+      [0, 20, 0, 0],
+    ].map(
+      ([a, b, c, d]): Triangle => [
+        [a, b, 12],
+        [c, d, 12],
+        [10, 10, 14],
+      ],
+    ),
+  ]),
+});
+
 export async function start(page: Page) {
   await page.goto('/');
   await page.getByRole('button', { name: 'Open file' }).waitFor();

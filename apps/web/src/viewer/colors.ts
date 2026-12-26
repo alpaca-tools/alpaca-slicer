@@ -65,6 +65,8 @@ function rangeOf(path: Toolpath, by: OfMove): [number, number] {
   const values = path[by];
   for (let i = path.layerStart[0]; i < path.count; i++) {
     if (!path.feature[i]) continue;
+    // Lines in the air are round, as thick as the nozzle is wide, whatever the layer.
+    if (by === 'height' && path.width[i] - path.height[i] < 1e-3) continue;
     const v = values[i];
     if (v < min) min = v;
     if (v > max) max = v;

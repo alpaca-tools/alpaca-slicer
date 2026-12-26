@@ -2,7 +2,7 @@
  * The whole print as one sentence. Every underlined word is a control; the words are what people
  * change most, and whatever else was changed joins the sentence.
  */
-import type { ReactNode } from 'react';
+import { type CSSProperties, type ReactNode, useEffect } from 'react';
 import { startPainting } from '../commands/paint.ts';
 import { act } from '../commands/registry.ts';
 import {
@@ -12,13 +12,18 @@ import {
   removeFilament,
   setFilament,
   setPurge,
+  varyLayerHeight,
 } from '../commands/settings.ts';
+import { limitsFor } from '../engine/heights.ts';
+import { printed } from '../engine/job.ts';
+import { rangeOf } from '../engine/layers.ts';
 import { set, useApp } from '../project/store.ts';
+import type { Project } from '../project/types.ts';
 import { changedSettings, choiceLabel, labelOf, readable } from '../settings/edit.ts';
 import { purgePair } from '../settings/resolve.ts';
 import { savedPresets } from '../settings/saved.ts';
 import { at, list, num } from '../settings/values.ts';
-import { Finder, NumberField, Options, Pop, Stepper, Switch } from './bits.tsx';
+import { Finder, NumberField, Options, Pop, Ramp, Stepper, Switch } from './bits.tsx';
 import { Field } from './Field.tsx';
 import { change, shortFilament, useSetup } from './use.ts';
 
@@ -323,40 +328,113 @@ function FilamentWord() {
   );
 }
 
+/** What makes the layers uneven, if anything does. */
+const unevenBy = ({ adaptive, items }: Project): 'shape' | 'file' | null =>
+  adaptive !== undefined ? 'shape' : items.some((i) => i.layerHeights) ? 'file' : null;
+
+/** Layers that follow the shape. As long as this is open, the model shows how thick they are. */
+function VariableLayers() {
+  const { project, config } = useSetup();
+  const mode = useApp((s) => s.mode);
+  const by = unevenBy(project);
+  const on = !!by;
+  useEffect(() => {
+    set({ peek: on });
+    return () => set({ peek: false });
+  }, [on]);
+  const { least, most } = limitsFor(config);
+  const pace = project.adaptive ?? 0.5;
+  const vary = (to: { on?: boolean; pace?: number }) =>
+    act(varyLayerHeight({ ...to, merge: to.pace === undefined ? '' : 'pace' }));
+  return (
+    <>
+      <Switch on={on} label="Variable layer height" onChange={(v) => vary({ on: v })} />
+      {!on && (
+        <p className="hint">
+          Thin layers where a surface slopes, thick ones where walls are upright.
+        </p>
+      )}
+      {by === 'file' && (
+        <>
+          <p className="hint">The layers are as thick as the file says.</p>
+          <button type="button" className="quiet" onClick={() => vary({ on: true })}>
+            Follow the shape instead
+          </button>
+        </>
+      )}
+      {by === 'shape' && (
+        <label className="slider ends">
+          <input
+            type="range"
+            aria-label="Finer or faster"
+            min={0}
+            max={1}
+            step={0.05}
+            value={pace}
+            style={{ '--at': `${pace * 100}%` } as CSSProperties}
+            onChange={(e) => vary({ pace: Number(e.target.value) })}
+          />
+          <span>Finer</span>
+          <span>Faster</span>
+        </label>
+      )}
+      {on && mode === 'prepare' && <Ramp from={`${least} mm`} to={`${most} mm`} />}
+    </>
+  );
+}
+
 function QualityWord() {
-  const { catalog, project, value } = useSetup();
+  const { schema, catalog, project, value } = useSetup();
+  const plate = useApp((s) => s.plate);
   const own = savedPresets('process').map((p) => ({ id: p.name, label: p.name, note: 'yours' }));
   const name = (n: string) => n.replace(/^([\d.]+)mm /, '$1 mm ');
   const height = value('layer_height');
+  const uneven = printed(project, plate).flatMap((i) => rangeOf(i, project, schema, catalog) ?? []);
+  const presets = [
+    ...own,
+    ...catalog
+      .processes(project.printer.preset)
+      .map((p) => ({ id: p.id, label: name(p.name), note: undefined })),
+  ];
+  const { preset } = project.process;
+  const list = (close: () => void) => (
+    <div className="scroll">
+      <Options
+        label="Quality"
+        value={preset}
+        options={presets}
+        onChange={(id) => {
+          act(chooseQuality({ quality: id }));
+          close();
+        }}
+      />
+    </div>
+  );
   return (
     <Word
       title="Choose layer height and quality"
-      changed={'layer_height' in project.process.changes}
+      changed={'layer_height' in project.process.changes || !!uneven.length}
       panel={(close) => (
         <>
-          <div className="scroll">
-            <Options
-              label="Quality"
-              value={project.process.preset}
-              options={[
-                ...own,
-                ...catalog
-                  .processes(project.printer.preset)
-                  .map((p) => ({ id: p.id, label: name(p.name) })),
-              ]}
-              onChange={(id) => {
-                act(chooseQuality({ quality: id }));
-                close();
-              }}
-            />
-          </div>
+          {unevenBy(project) ? (
+            // Out of the way, so that the model can be seen.
+            <details>
+              <summary>{presets.find((p) => p.id === preset)?.label ?? name(preset)}</summary>
+              {list(close)}
+            </details>
+          ) : (
+            list(close)
+          )}
           <Field k="layer_height" />
+          <VariableLayers />
         </>
       )}
     >
-      {Number(height)
-        .toFixed(2)
-        .replace(/(\.\d\d)0$/, '$1')}{' '}
+      {uneven.length
+        ? `${Math.min(...uneven.map((r) => r.least)).toFixed(2)}–${Math.max(...uneven.map((r) => r.most)).toFixed(2)}`
+        : Number(height)
+            .toFixed(2)
+            .replace(/(\.\d\d)0$/, '$1')}{' '}
       mm
     </Word>
   );

@@ -1,9 +1,13 @@
 /** What the engine gets to see of the project. */
+import { paintStates } from '@alpaca/formats';
 import { eventsOn, heeded } from '../project/events.ts';
+import { LINE_FILAMENTS } from '../project/filaments.ts';
 import { getMesh, partOnPlate } from '../project/meshes.ts';
 import type { Item, Project } from '../project/types.ts';
 import type { Catalog } from '../settings/catalog.ts';
 import { resolve } from '../settings/resolve.ts';
+import { at, bool, list, num } from '../settings/values.ts';
+import { profilesOf } from './heights.ts';
 import type { Config, JobObject, Schema, SliceJob } from './types.ts';
 
 export function jobObject(item: Item): JobObject {
@@ -22,7 +26,6 @@ export function jobObject(item: Item): JobObject {
       config: p.settings,
       paint: p.paint,
     })),
-    ...(item.layerHeights?.length ? { layerHeightProfile: item.layerHeights } : {}),
   };
 }
 
@@ -46,6 +49,48 @@ export function plateConfig(
   return config;
 }
 
+const SUPPORT = ['support_filament', 'support_interface_filament'];
+
+/** The filaments that a plate prints with, starting at 1. */
+export function filamentsOf(job: SliceJob): number[] {
+  const count = list(job.config.filament_colour).length || 1;
+  const used = new Set<number>();
+  const add = (v: unknown) => {
+    const n = Number(v);
+    if (n >= 1 && n <= count) used.add(n);
+  };
+  for (const o of job.objects) {
+    const own = (key: string) => at(o.config[key]) ?? at(job.config[key]);
+    const base = at(o.config.extruder) || '1';
+    for (const p of o.parts) {
+      if (p.type !== 'part' && p.type !== 'modifier') continue;
+      if (p.type === 'part' || p.config.extruder) add(at(p.config.extruder) || base);
+      const states = new Set<number>();
+      for (const [, code] of p.paint?.color ?? []) paintStates(code, states);
+      for (const s of states) add(s);
+    }
+    for (const key of LINE_FILAMENTS) add(own(key));
+    if (own('enable_support') === '1' || Number(own('raft_layers')) > 0)
+      for (const key of SUPPORT) add(own(key));
+  }
+  for (const e of job.customGcodes ?? []) if (e.type === 'tool_change') add(e.extruder);
+  return [...used].sort((a, b) => a - b);
+}
+
+/** Whether these filaments call for a prime tower. */
+export const hasTower = (config: Config, filaments: number[]): boolean =>
+  bool(config.enable_prime_tower) &&
+  (filaments.length > 1 || /smooth/i.test(at(config.timelapse_type) ?? ''));
+
+/** Trees of the usual kind need even layers, so uneven ones are held up by the next best. */
+function propped(own: Config, config: Config): Config {
+  const get = (key: string) => own[key] ?? config[key];
+  const props = bool(get('enable_support')) || num(get('raft_layers')) > 0;
+  const trees = at(get('support_type'))?.startsWith('tree');
+  const usual = /^(default)?$/.test(at(get('support_style')) ?? '');
+  return props && trees && usual ? { ...own, support_style: 'tree_hybrid' } : own;
+}
+
 export function jobFor(
   project: Project,
   plate: string,
@@ -54,12 +99,47 @@ export function jobFor(
 ): SliceJob {
   const config = plateConfig(project, plate, schema, catalog);
   const items = printed(project, plate);
-  return {
+  const job: SliceJob = {
     config,
     objects: items.map(jobObject),
     customGcodes: heeded(eventsOn(project, plate), items, config),
     mixedTemperatures: project.mixedTemperatures,
   };
+  const { adaptive } = project;
+  const tower = adaptive !== undefined && items.length > 1 && hasTower(config, filamentsOf(job));
+  profilesOf(items, config, adaptive, tower).forEach((layerHeightProfile, i) => {
+    const o = job.objects[i];
+    if (layerHeightProfile)
+      job.objects[i] = { ...o, layerHeightProfile, config: propped(o.config, config) };
+  });
+  return job;
+}
+
+const known = new WeakMap<Project, Map<string, Map<string, number[]>>>();
+/** The layer heights of the objects on a plate that have no even layers, by their ids. */
+export function heightsOn(
+  project: Project,
+  plate: string,
+  schema: Schema,
+  catalog: Catalog,
+): Map<string, number[]> {
+  const plates = known.get(project) ?? new Map<string, Map<string, number[]>>();
+  known.set(project, plates);
+  let heights = plates.get(plate);
+  if (!heights) {
+    heights = new Map();
+    const { config, objects } = jobFor(project, plate, schema, catalog);
+    const items = printed(project, plate);
+    for (const item of project.items) {
+      if (item.plate !== plate) continue;
+      const i = items.indexOf(item);
+      const profile =
+        i < 0 ? profilesOf([item], config, project.adaptive)[0] : objects[i].layerHeightProfile;
+      if (profile) heights.set(item.id, profile);
+    }
+    plates.set(plate, heights);
+  }
+  return heights;
 }
 
 const ids = new WeakMap<object, number>();
@@ -88,7 +168,9 @@ export function jobKey(project: Project, plate: string): string {
       })),
     }));
     const mixed = !!project.mixedTemperatures;
-    key = JSON.stringify([printer, process, filaments, bedType, p?.events, p?.tower, mixed, items]);
+    const { adaptive } = project;
+    const rest = [p?.events, p?.tower, mixed, adaptive];
+    key = JSON.stringify([printer, process, filaments, bedType, ...rest, items]);
     known.set(plate, key);
   }
   return key;

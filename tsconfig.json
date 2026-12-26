@@ -17,5 +17,5 @@
     "allowImportingTsExtensions": true,
     "noEmit": true
   },
-  "include": ["apps/*/src", "apps/*/*.config.ts", "packages/*/src", "packages/*/test", "scripts", "e2e", "*.config.ts"]
+  "include": ["apps/*/src", "apps/*/test", "apps/*/*.config.ts", "packages/*/src", "packages/*/test", "scripts", "e2e", "*.config.ts"]
 }

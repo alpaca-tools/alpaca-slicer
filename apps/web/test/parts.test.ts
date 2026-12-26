@@ -25,7 +25,7 @@ import {
 } from '../src/project/meshes.ts';
 import { SHAPES, shapeMesh, shapeOf } from '../src/project/shapes.ts';
 import { app, emptyProject, set, step } from '../src/project/store.ts';
-import type { Item, Part, Vec3 } from '../src/project/types.ts';
+import type { Item, Part } from '../src/project/types.ts';
 import { Catalog } from '../src/settings/catalog.ts';
 
 const pub = join(import.meta.dirname, '../public');
@@ -348,7 +348,7 @@ describe.skipIf(!existsSync(join(pub, 'engine/schema.json')))('parts', () => {
 
   it('describes parts with their place', async () => {
     await addPart({ type: 'support_enforcer', size_mm: [4, 5, 6], center_mm: [90, 95, 3] });
-    const { parts } = describeItem(now()) as { parts: Array<{ size_mm: Vec3 }> };
+    const parts = describeItem(now()).parts!;
     expect(parts[0]).toEqual({
       id: 'body1',
       name: 'body1',

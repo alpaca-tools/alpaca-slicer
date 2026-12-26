@@ -36,7 +36,9 @@ export function slicePlate(plate: string): Promise<PlateResult> {
   const key = jobKey(s.project, plate);
   const old = s.results[plate];
   if (old?.key === key && (old.exact || old.error)) return Promise.resolve(old);
-  if (running?.plate === plate && running.key === key) return running.done;
+  // One that was called off may take a moment to end, so its answer is of no use any more.
+  const goes = running && !running.abort.signal.aborted;
+  if (goes && running?.plate === plate && running.key === key) return running.done;
   running?.abort.abort();
 
   const abort = new AbortController();

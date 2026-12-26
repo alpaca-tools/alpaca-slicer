@@ -5,12 +5,12 @@ import { itemBox, itemMatrix } from '../project/meshes.ts';
 import type { Item, Project } from '../project/types.ts';
 import type { Catalog } from '../settings/catalog.ts';
 import { at, bool, num } from '../settings/values.ts';
-import { plateConfig, printed } from './job.ts';
+import { heightsOn, plateConfig, printed } from './job.ts';
 import type { Config, Schema } from './types.ts';
 
 const tidy = (v: number) => Math.round(v * 1e6) / 1e6;
 
-export function liveObject(item: Item): LiveObject {
+export function liveObject(item: Item, heights?: number[]): LiveObject {
   const { min, max } = itemBox(item);
   const x = (min[0] + max[0]) / 2;
   const y = (min[1] + max[1]) / 2;
@@ -27,7 +27,7 @@ export function liveObject(item: Item): LiveObject {
       return { type: p.type, mesh: p.mesh, matrix: matrix.map(tidy) as Mat4, config: p.settings };
     }),
     config: item.settings,
-    ...(item.layerHeights?.length ? { heights: item.layerHeights } : {}),
+    ...(heights ? { heights } : {}),
     min: [tidy(min[0] - x), tidy(min[1] - y), tidy(min[2])],
     max: [tidy(max[0] - x), tidy(max[1] - y), tidy(max[2])],
     at: [[x, y]],
@@ -41,8 +41,9 @@ export function liveJobFor(
   catalog: Catalog,
 ): LiveJob {
   const objects = new Map<string, LiveObject>();
+  const heights = heightsOn(project, plate, schema, catalog);
   for (const item of printed(project, plate)) {
-    const { at, ...object } = liveObject(item);
+    const { at, ...object } = liveObject(item, heights.get(item.id));
     const key = JSON.stringify(object);
     const same = objects.get(key);
     if (same) same.at.push(...at);

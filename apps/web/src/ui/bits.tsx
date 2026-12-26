@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { hex, ramp } from '../viewer/colors.ts';
 
 export const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
 
@@ -227,6 +228,18 @@ export function Switch({
       {!bare && <span>{label}</span>}
       <i />
     </button>
+  );
+}
+
+/** What the colours of the layer view mean, from little to much. */
+export function Ramp({ from, to }: { from: string; to: string }) {
+  const stops = Array.from({ length: 9 }, (_, i) => hex(ramp(i / 8)));
+  return (
+    <div className="ramp">
+      <i style={{ background: `linear-gradient(90deg, ${stops.join()})` }} />
+      <span>{from}</span>
+      <span>{to}</span>
+    </div>
   );
 }
 

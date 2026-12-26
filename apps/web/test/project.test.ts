@@ -38,6 +38,7 @@ describe.skipIf(!existsSync(join(pub, 'engine/schema.json')))('projects', () => 
       inherits_group: ['', '', '', ''],
       ...settings,
     },
+    application: 'BambuStudio',
   });
 
   it('gives each filament its own value, also where it is a choice', () => {
@@ -187,7 +188,7 @@ describe.skipIf(!existsSync(join(pub, 'engine/schema.json')))('projects', () => 
       '',
     ]);
     const { setup } = readSetup(
-      { objects: [], plates: [], settings: written },
+      { objects: [], plates: [], settings: written, application: 'BambuStudio' },
       schema,
       catalog,
       fallback,

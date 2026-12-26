@@ -10,8 +10,8 @@ import { duration, listed, summarize } from '../engine/result.ts';
 import { eventsOn, filamentAt, heeded, inTurn, obstacle } from '../project/events.ts';
 import { filamentsIn } from '../project/filaments.ts';
 import { type ColorBy, itemsOn, set, useApp } from '../project/store.ts';
-import { FEATURE_COLORS, hex, ramp, SEAM_COLOR, scaleOf } from '../viewer/colors.ts';
-import { Options, Pop } from './bits.tsx';
+import { FEATURE_COLORS, hex, SEAM_COLOR, scaleOf } from '../viewer/colors.ts';
+import { Options, Pop, Ramp } from './bits.tsx';
 import { shortFilament, useSetup } from './use.ts';
 
 export function ViewSwitch() {
@@ -112,14 +112,7 @@ function Legend({ preview }: { preview: Preview }) {
   } else {
     const s = scaleOf(preview, by);
     const show = (v: number) => (by === 'time' ? duration(v) : `${Number(v.toFixed(2))} ${s.unit}`);
-    const stops = Array.from({ length: 9 }, (_, i) => hex(ramp(i / 8)));
-    body = (
-      <div className="ramp">
-        <i style={{ background: `linear-gradient(90deg, ${stops.join()})` }} />
-        <span>{show(s.min)}</span>
-        <span>{show(s.max)}</span>
-      </div>
-    );
+    body = <Ramp from={show(s.min)} to={show(s.max)} />;
   }
   return (
     <div className="legend">

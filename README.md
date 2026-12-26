@@ -36,6 +36,8 @@ works offline.
   and the settings of their designer.
 - Prints on Bambu Lab printers. The profiles are the ones OrcaSlicer comes with.
 - Moves, turns, scales and arranges models, lays them on a face, or finds the side that prints best.
+- Lets the layers follow the shape: thin where a surface slopes, thick where walls are upright. The model shows
+  in colour how thick they get.
 - Paints models in several colours, or goes on in another one from a layer up. The time and the filament that
   the changes cost are there before you print.
 - Pauses at a layer, for magnets or nuts.

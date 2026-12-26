@@ -1,3 +1,5 @@
+import { IDENTITY, parseGcode } from '@alpaca/formats';
+import { layersOf } from '@alpaca/live';
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
   defaultSetup,
@@ -6,9 +8,10 @@ import {
   loadEngine,
   runSlice,
 } from '../../../scripts/node-engine.ts';
-import type { EngineModule } from '../src/engine/core.ts';
+import { type EngineModule, tool } from '../src/engine/core.ts';
 import { jobFor } from '../src/engine/job.ts';
-import { addMesh } from '../src/project/meshes.ts';
+import { endsOf, endsOn } from '../src/engine/layers.ts';
+import { addMesh, getMesh, partOnPlate } from '../src/project/meshes.ts';
 import { shapeMesh } from '../src/project/shapes.ts';
 import { emptyProject } from '../src/project/store.ts';
 import type { Item, Project } from '../src/project/types.ts';
@@ -87,5 +90,70 @@ describe.skipIf(!hasEngine())('the engine', () => {
       expect(box.max[i]).toBeLessThan(max[i] + 0.1);
       expect(box.max[i]).toBeGreaterThan(max[i] - 1);
     }
+  });
+
+  describe('with layers that follow the shape', () => {
+    const { schema, catalog } = loadCatalog();
+    const setup = defaultSetup(schema, catalog);
+    const ball = (id: string, x: number, size: number, settings = {}): Item => ({
+      id,
+      name: id,
+      plate: 'p1',
+      parts: [
+        {
+          id: `${id}1`,
+          name: id,
+          type: 'part',
+          mesh: addMesh(shapeMesh('sphere', [size, size, size])),
+          matrix: IDENTITY,
+          settings: {},
+          paint: {},
+        },
+      ],
+      position: [x, 128, size / 2],
+      rotation: [0, 0, 0, 1],
+      scale: [1, 1, 1],
+      settings,
+      printable: true,
+    });
+    const projectOf = (items: Item[], changes = {}, adaptive = 0.5): Project => ({
+      ...emptyProject(),
+      ...setup,
+      process: { ...setup.process, changes },
+      filaments: [setup.filaments[0], { ...setup.filaments[0], color: '#ff0000' }],
+      items,
+      adaptive,
+    });
+
+    it.each([0, 0.3, 0.5, 1])('agrees on where they end, at pace %d', (pace) => {
+      const item = ball('a', 128, 16);
+      const project = projectOf([item], {}, pace);
+      const { config } = jobFor(project, 'p1', schema, catalog);
+      const [part] = item.parts;
+      const args = { transform: partOnPlate(item, part), config, quality: pace };
+      const { result } = tool(engine, 'layer_profile_adaptive', args, [getMesh(part.mesh)]);
+      const theirs = layersOf(16, config, (result as { profile: number[] }).profile);
+      const ours = endsOf(item, project, schema, catalog);
+      expect(ours).toHaveLength(theirs.length);
+      ours.forEach((z, i) => {
+        expect(z).toBeCloseTo(theirs[i], 3);
+      });
+    });
+
+    it.each([
+      ['alone', [ball('a', 128, 12)], {}],
+      ['on trees', [ball('a', 128, 12)], { enable_support: '1', support_type: 'tree(auto)' }],
+      ['beside a tower', [ball('a', 100, 12), ball('b', 140, 9, { extruder: '2' })], {}],
+    ])('prints them %s', async (_, items, changes) => {
+      const project = projectOf(items, changes);
+      const job = jobFor(project, 'p1', schema, catalog);
+      const { report, gcode } = await runSlice(engine, job);
+      expect(report.error).toBeFalsy();
+      const printed = [...parseGcode(gcode!).layerZ];
+      const wanted = endsOn(project, 'p1', schema, catalog);
+      for (const z of wanted) expect(printed.some((p) => Math.abs(p - z) < 2e-3)).toBe(true);
+      // Supports may have layers of their own in between.
+      if (!('enable_support' in changes)) expect(printed).toHaveLength(wanted.length);
+    });
   });
 });

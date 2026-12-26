@@ -8,6 +8,7 @@ import {
   writeStl,
   writeThreeMf,
 } from '@alpaca/formats';
+import { heightsOn } from '../engine/job.ts';
 import type { Tower } from '../engine/tower.ts';
 import type { Config, Schema, SliceResult } from '../engine/types.ts';
 import type { Catalog } from '../settings/catalog.ts';
@@ -105,7 +106,7 @@ export function projectFile(
         transform: itemMatrix(i),
         plate: index.get(i.plate)!,
         printable: i.printable,
-        layerHeights: i.layerHeights,
+        layerHeights: heightsOn(project, i.plate, schema, catalog).get(i.id),
       })),
   };
   return writeThreeMf(input);

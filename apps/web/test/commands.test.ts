@@ -12,13 +12,13 @@ import {
   startPainting,
 } from '../src/commands/paint.ts';
 import { assignFilament, changeSettings, setFilament } from '../src/commands/settings.ts';
+import { wholeLayers } from '../src/engine/layers.ts';
 import type { Schema } from '../src/engine/types.ts';
 import { addMesh } from '../src/project/meshes.ts';
 import { app, emptyProject, set, step } from '../src/project/store.ts';
 import type { Item, Part } from '../src/project/types.ts';
 import { Catalog } from '../src/settings/catalog.ts';
 import { configOf } from '../src/settings/edit.ts';
-import { wholeLayers } from '../src/settings/heights.ts';
 
 const pub = join(import.meta.dirname, '../public');
 const read = (path: string) => JSON.parse(readFileSync(join(pub, path), 'utf8'));
@@ -190,7 +190,7 @@ describe.skipIf(!existsSync(join(pub, 'engine/schema.json')))('commands', () => 
       const share = async (input: Parameters<typeof paintObject>[0]) => {
         start(item('cube'));
         const { surface } = await paintObject(input);
-        return surface.find((s) => s.filament === 2)?.mm2;
+        return surface.find((s) => 'filament' in s && s.filament === 2)?.mm2;
       };
       expect(await share({ filament: 2, from_height: 4, to_height: 6 })).toBeCloseTo(80, -1);
       const box = { min: [100, 100, 9.9], max: [105, 105, 10.1] };
@@ -255,8 +255,10 @@ describe.skipIf(!existsSync(join(pub, 'engine/schema.json')))('commands', () => 
   });
 
   it('finds the layers next to a stretch of height', () => {
-    const at = (from: number, to: number) =>
-      wholeLayers(app().project.items[0], from, to).map((z) => Number(z.toFixed(4)));
+    const at = (from: number, to: number) => {
+      const { low, high } = wholeLayers(app().project.items[0], from, to);
+      return [low, high].map((z) => Number(z.toFixed(4)));
+    };
     expect(at(1.02, 1.45)).toEqual([1, 1.4]);
     expect(at(0.01, 0.02)).toEqual([0, 0.2]);
     expect(at(2, 2)).toEqual([2, 2.2]);

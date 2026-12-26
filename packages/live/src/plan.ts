@@ -565,31 +565,3 @@ export function edgePen(c: Values, name: 'Skirt' | 'Brim', height: number, first
   const speed = num(c, first ? 'initial_layer_speed' : 'skirt_speed') || 50;
   return plainPen(c, name, flat(width, height), tool, speed, first, ratio);
 }
-
-/** Heights at which layers end, by the same steps that Orca takes. */
-export function layersOf(top: number, c: Values, profile?: number[]): number[] {
-  const first = num(c, 'initial_layer_print_height', 0.2) || 0.2;
-  const even = Math.max(0.01, num(c, 'layer_height', 0.2));
-  const least = profile?.length ? Math.max(0.01, num(c, 'min_layer_height', 0.07) || 0.07) : even;
-  const out = [first];
-  if (first / 2 >= top) return top > 0 ? out : [];
-  let z = first;
-  let i = 0;
-  while (z + least / 2 < top && out.length < 20000) {
-    let h = even;
-    if (profile?.length) {
-      const at = z + least / 2;
-      while (i + 2 < profile.length && at >= profile[i + 2]) i += 2;
-      h = profile[i + 1];
-      if (i + 2 < profile.length) {
-        const [z1, h1, z2, h2] = profile.slice(i, i + 4);
-        h = z2 > z1 ? h1 + ((h2 - h1) * (at - z1)) / (z2 - z1) : h2;
-      }
-      h = Math.max(h, 0.01);
-    }
-    if (z + h / 2 >= top) break;
-    z += h;
-    out.push(z);
-  }
-  return out;
-}

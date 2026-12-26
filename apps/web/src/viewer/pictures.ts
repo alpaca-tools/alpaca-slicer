@@ -6,7 +6,6 @@ import { bedOf } from '../project/import.ts';
 import { itemBox } from '../project/meshes.ts';
 import { app } from '../project/store.ts';
 import type { Project } from '../project/types.ts';
-import { configOf } from '../settings/edit.ts';
 import { addLights, bandsOf, colorOf, inksOf, partMatrix } from './model.ts';
 import { PartView } from './part.ts';
 
@@ -54,7 +53,7 @@ async function draw(
   const views: Array<{ view: PartView; id: number }> = [];
   const inks = inksOf(project, 'color');
   const { schema, catalog } = app();
-  const bands = bandsOf(project, plate, configOf(schema!, catalog!, project));
+  const bands = bandsOf(project, plate, schema!, catalog!);
   items.forEach((item, i) => {
     const b = itemBox(item);
     box.expandByPoint(new THREE.Vector3(...b.min)).expandByPoint(new THREE.Vector3(...b.max));

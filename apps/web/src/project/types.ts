@@ -29,7 +29,7 @@ export interface Item {
   scale: Vec3;
   settings: Record<string, string>;
   printable: boolean;
-  /** [z, height, …], empty for even layers. */
+  /** Layer heights that a file brought along, as [z, height, …] from the bottom to the top. */
   layerHeights?: number[];
 }
 
@@ -48,4 +48,6 @@ export interface Project extends Setup {
   plates: Plate[];
   /** Filaments may print together although their nozzle temperatures don't overlap. */
   mixedTemperatures?: boolean;
+  /** Layers follow the shape of the objects, from 0, the finest, to 1, the fastest. Even ones when missing. */
+  adaptive?: number;
 }

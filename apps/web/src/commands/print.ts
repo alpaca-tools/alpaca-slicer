@@ -112,6 +112,9 @@ export const getProject = command({
       name: project.name,
       printer: project.printer.preset,
       quality: project.process.preset,
+      ...(project.adaptive !== undefined
+        ? { variable_layer_height: { pace: project.adaptive } }
+        : {}),
       filaments: project.filaments.map((f, i) => ({
         number: i + 1,
         preset: f.preset,

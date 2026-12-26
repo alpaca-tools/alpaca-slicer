@@ -2,7 +2,7 @@ import type { Mat4 } from '@alpaca/formats';
 import { describe, expect, it } from 'vitest';
 import { sizeOf } from '../src/area.ts';
 import { Body, lighter, matesOf } from '../src/cut.ts';
-import { layersOf } from '../src/plan.ts';
+import { layersOf } from '../src/heights.ts';
 import { A1, box, cylinder, UNMOVED } from './helpers.ts';
 
 const planes = Float64Array.from({ length: 50 }, (_, i) => 0.1 + i * 0.2);

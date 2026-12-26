@@ -86,6 +86,8 @@ export interface State {
   cut: Cut;
   /** What the colours of the layers show; null until someone chooses. */
   colorBy: ColorBy | null;
+  /** For a moment, the colours show how thick the layers are, on the model too. */
+  peek: boolean;
   /** Shown layers, 0-based and inclusive; null is "to the end". */
   layers: { from: number; to: number | null };
   /** Share of the topmost layer's moves that are shown. */
@@ -143,6 +145,7 @@ export const useApp = create<State>(() => ({
     places: null,
   },
   colorBy: null,
+  peek: false,
   layers: { from: 0, to: null },
   progress: 1,
   hidden: ['Travel', 'Seam'],

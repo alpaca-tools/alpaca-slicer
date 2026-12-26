@@ -140,7 +140,7 @@ describe('the filaments of objects', () => {
       part({ settings: { extruder: '2' } }),
       part({ paint: { color: [[0, '0C']] } }),
       part({ type: 'modifier' }),
-      part({ type: 'negative_part', settings: { extruder: '9' } }),
+      part({ type: 'negative', settings: { extruder: '9' } }),
     ];
     // “0C” is the third filament.
     expect(filamentsIn([item({ extruder: '4' }, parts)])).toEqual([2, 3, 4]);

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { rangeOf } from '../engine/layers.ts';
 import type { Schema } from '../engine/types.ts';
 import { filamentsIn } from '../project/filaments.ts';
 import { frameOf } from '../project/frame.ts';
@@ -82,8 +83,18 @@ export function describePart(item: Item, part: Part) {
   };
 }
 
+/** The layers of an object, when they are not all as high as the setting says. */
+export function describeLayers(item: Item) {
+  const { project, schema, catalog } = app();
+  const range = schema && catalog && rangeOf(item, project, schema, catalog);
+  if (!range) return null;
+  const { layers, least, most } = range;
+  return { count: layers, thinnest_mm: round(least), thickest_mm: round(most) };
+}
+
 export function describeItem(item: Item) {
   const box = itemBox(item);
+  const layers = describeLayers(item);
   const { extruder: _, ...settings } = item.settings;
   return {
     id: item.id,
@@ -98,6 +109,7 @@ export function describeItem(item: Item) {
       ? { parts: item.parts.map((p) => describePart(item, p)) }
       : {}),
     ...(Object.keys(settings).length ? { settings } : {}),
+    ...(layers ? { layers } : {}),
   };
 }
 

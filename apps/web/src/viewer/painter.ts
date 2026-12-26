@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { selectObjects } from '../commands/objects.ts';
 import { keepPaint } from '../commands/paint.ts';
 import { act } from '../commands/registry.ts';
+import { type Band, wholeLayers } from '../engine/layers.ts';
 import {
   Canvas,
   type Dab,
@@ -20,7 +21,6 @@ import { slotOf } from '../project/filaments.ts';
 import { getMesh, partOnPlate } from '../project/meshes.ts';
 import { app, type Paint } from '../project/store.ts';
 import type { Item, Part } from '../project/types.ts';
-import { layersOf, wholeLayers } from '../settings/heights.ts';
 import type { PartView } from './part.ts';
 
 export interface Hit {
@@ -261,8 +261,8 @@ export class Painter {
     else fill();
   }
 
-  /** The heights that a band over this point goes from and to: always whole layers. */
-  private band(hit: Hit): [number, number] {
+  /** A band over this point: always whole layers. */
+  private band(hit: Hit): Band {
     const { radius } = app().paint;
     return wholeLayers(findPart(hit)!.item, hit.point.z - radius, hit.point.z + radius);
   }
@@ -282,10 +282,10 @@ export class Painter {
       );
     else {
       // A ring goes around the whole object, whatever parts it has.
-      const [low, high] = this.band(hit);
+      const { low, high, layer } = this.band(hit);
       const region = between(low, high);
       // Fine enough that no paint gets as far as the middle of the next layer, where colours are read.
-      const fine = layersOf(wet.item).step * 0.6;
+      const fine = layer * 0.6;
       for (const part of wet.item.parts) {
         const w = part.type === 'part' && this.take({ ...hit, part: part.id });
         if (!w) continue;
