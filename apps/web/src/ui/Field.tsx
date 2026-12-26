@@ -1,6 +1,7 @@
 /** One setting: its name, a control that fits its type, and on demand what it does. */
 import { useState } from 'react';
-import { kindOf, labelOf, readable, valueAt, type Where } from '../settings/edit.ts';
+import { kindOf, readable, valueAt, type Where } from '../settings/edit.ts';
+import { labelOf, nameOf } from '../settings/names.ts';
 import { entryType } from '../settings/values.ts';
 import { NumberField, Switch } from './bits.tsx';
 import { change, reset, useSetup } from './use.ts';
@@ -21,7 +22,7 @@ export function Control({ k, where }: { k: string; where?: Where }) {
   const def = schema.options[k];
   const w = where ?? { kind: kindOf(def) };
   const { value, inherited } = valueAt(schema, catalog, project, k, w);
-  const label = labelOf(k, def);
+  const label = nameOf(k, def);
   const put = (v: string | boolean) => change({ [k]: v }, w);
   const type = entryType(def.type);
   if (type === 'bool' && inherited === undefined)
@@ -77,7 +78,16 @@ export function Control({ k, where }: { k: string; where?: Where }) {
   );
 }
 
-export function Field({ k, where, open }: { k: string; where?: Where; open?: boolean }) {
+interface FieldProps {
+  k: string;
+  where?: Where;
+  /** With its explanation. */
+  open?: boolean;
+  /** Under the heading of its group, so that a short name will do. */
+  grouped?: boolean;
+}
+
+export function Field({ k, where, open, grouped }: FieldProps) {
   const { schema, catalog, project } = useSetup();
   const def = schema.options[k];
   const w = where ?? { kind: kindOf(def) };
@@ -88,7 +98,7 @@ export function Field({ k, where, open }: { k: string; where?: Where; open?: boo
       className={`field${changed ? ' changed' : ''}${def.multiline || /gcode$/.test(k) ? ' tall' : ''}`}
     >
       <button type="button" className="name" aria-expanded={about} onClick={() => setAbout(!about)}>
-        {labelOf(k, def)}
+        {(grouped ? labelOf : nameOf)(k, def)}
       </button>
       <Control k={k} where={w} />
       {changed && (
@@ -96,7 +106,7 @@ export function Field({ k, where, open }: { k: string; where?: Where; open?: boo
           type="button"
           className="reset"
           title={`Back to ${readable(def, before, inherited) || 'empty'}`}
-          aria-label={`Reset ${labelOf(k, def)}`}
+          aria-label={`Reset ${nameOf(k, def)}`}
           onClick={() => reset([k], w)}
         >
           ↺

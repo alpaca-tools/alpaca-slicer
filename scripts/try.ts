@@ -27,6 +27,9 @@ const browser = await chromium.launch({
 const page = await browser.newPage({
   viewport: { width, height },
   colorScheme: values.light ? 'light' : 'dark',
+  // As narrow as a phone means a phone: fingers, and no keyboard.
+  hasTouch: width < 600,
+  isMobile: width < 600,
   acceptDownloads: true,
 });
 page.on('console', (m) => {

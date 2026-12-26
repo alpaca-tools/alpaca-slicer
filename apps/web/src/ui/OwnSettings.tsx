@@ -1,7 +1,8 @@
 /** The settings that an object, or one part of it, has for itself. */
 import { useState } from 'react';
 import type { Item, Part } from '../project/types.ts';
-import { isEditable, labelOf, mayOwn, placeOf, type Where } from '../settings/edit.ts';
+import { isEditable, mayOwn, placeOf, type Where } from '../settings/edit.ts';
+import { nameOf } from '../settings/names.ts';
 import { Finder } from './bits.tsx';
 import { Field } from './Field.tsx';
 import { useSetup } from './use.ts';
@@ -43,9 +44,9 @@ export function OwnSettings({ item, part }: { item: Item; part?: Part }) {
           .filter((k) => may(k) && !shown.includes(k))
           .map((k) => ({
             id: k,
-            label: labelOf(k, schema.options[k]),
+            label: nameOf(k, schema.options[k]),
             note: placeOf(k),
-            text: `${labelOf(k, schema.options[k])} ${placeOf(k)} ${k}`,
+            text: `${nameOf(k, schema.options[k])} ${placeOf(k)} ${k}`,
           }))}
         onChange={(k) => {
           setAdded([...added, k]);

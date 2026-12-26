@@ -86,36 +86,91 @@ function visible(color: string): THREE.Color {
   return c;
 }
 
-/** Lets a material change its colour at certain heights over the plate. */
-function addBands(m: THREE.Material, bands: string[]) {
+/** Something of our own in the shader of a material. It knows `vPlace`, where on the plate it is. */
+interface Step {
+  /** Steps with the same name are the same code. */
+  name: string;
+  uniforms?: Record<string, THREE.IUniform>;
+  /** Declarations. */
+  head?: string;
+  /** Changes `diffuseColor`. */
+  color?: string;
+  /** Changes `normal`. */
+  normal?: string;
+  /** Changes `gl_FragColor`, with the light in it. */
+  lit?: string;
+}
+
+function addSteps(m: THREE.Material, steps: Step[]) {
+  const code = (what: 'head' | 'color' | 'normal' | 'lit') =>
+    steps.map((s) => (s[what] ? `{${s[what]}}` : '')).join('\n');
+  m.customProgramCacheKey = () => steps.map((s) => s.name).join();
+  m.onBeforeCompile = (shader) => {
+    for (const s of steps) Object.assign(shader.uniforms, s.uniforms);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vPlace;')
+      .replace(
+        '#include <project_vertex>',
+        '#include <project_vertex>\nvPlace = (modelMatrix * vec4(transformed, 1.0)).xyz;',
+      );
+    const heads = steps.map((s) => s.head ?? '').join('\n');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>\nvarying vec3 vPlace;\n${heads}`)
+      .replace('#include <color_fragment>', `#include <color_fragment>\n${code('color')}`)
+      .replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>\n${code('normal')}`,
+      )
+      .replace('#include <opaque_fragment>', `#include <opaque_fragment>\n${code('lit')}`);
+  };
+}
+
+/** Changes the colour at certain heights over the plate. */
+function bandStep(bands: string[]): Step[] {
   const value: THREE.Vector4[] = [];
   for (let i = 0; i + 1 < bands.length; i += 2) {
     const { r, g, b } = visible(bands[i + 1]);
     value.push(new THREE.Vector4(r, g, b, Number(bands[i])));
   }
   const count = value.length;
-  if (!count) return;
-  m.customProgramCacheKey = () => `bands ${count}`;
-  m.onBeforeCompile = (shader) => {
-    shader.uniforms.bands = { value };
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying float vHeight;')
-      .replace(
-        '#include <project_vertex>',
-        '#include <project_vertex>\nvHeight = (modelMatrix * vec4(transformed, 1.0)).z;',
-      );
-    shader.fragmentShader = shader.fragmentShader
-      .replace(
-        '#include <common>',
-        `#include <common>\nvarying float vHeight;\nuniform vec4 bands[${count}];`,
-      )
-      .replace(
-        '#include <color_fragment>',
-        `#include <color_fragment>
-        for (int i = 0; i < ${count}; i++) if (vHeight > bands[i].w) diffuseColor.rgb = bands[i].rgb;`,
-      );
-  };
+  if (!count) return [];
+  return [
+    {
+      name: `bands ${count}`,
+      uniforms: { bands: { value } },
+      head: `uniform vec4 bands[${count}];`,
+      color: `for (int i = 0; i < ${count}; i++) if (vPlace.z > bands[i].w) diffuseColor.rgb = bands[i].rgb;`,
+    },
+  ];
 }
+
+/** Every layer bulges a little, as it does in a print. Seen from afar they melt into a smooth surface. */
+const layerStep = (first: number, others: number): Step => ({
+  name: 'layers',
+  uniforms: { layers: { value: new THREE.Vector2(first, others) } },
+  head: 'uniform vec2 layers;',
+  normal: `
+    float layer = (vPlace.z - layers.x) / layers.y;
+    float seen = 1.0 - smoothstep(0.14, 0.42, fwidth(layer));
+    float bulge = fract(layer) * 2.0 - 1.0;
+    vec3 up = viewMatrix[2].xyz;
+    float steep = smoothstep(0.02, 0.3, 1.0 - abs(dot(normal, up)));
+    normal = normalize(normal + up * bulge * bulge * bulge * 0.7 * seen * steep);`,
+});
+
+/** How far up a print has grown that was just opened. */
+export const GROWN = { value: 0 };
+
+/** Shows only what has grown, with the last layers still hot. What is seen from the inside is solid. */
+const growthStep: Step = {
+  name: 'growth',
+  uniforms: { grown: GROWN },
+  head: 'uniform float grown;',
+  color: 'if (vPlace.z > grown) discard;',
+  lit: `
+    float hot = gl_FrontFacing ? smoothstep(grown - 1.8, grown, vPlace.z) : 1.0;
+    gl_FragColor.rgb = mix(gl_FragColor.rgb, diffuseColor.rgb * 0.5 + vec3(0.55, 0.36, 0.2), hot * 0.85);`,
+};
 
 interface Tint {
   map: THREE.DataTexture;
@@ -152,56 +207,25 @@ export function tintBy(id: string, ends: number[], [least, most]: [number, numbe
   return `^${id}`;
 }
 
-function addTint(m: THREE.Material, { map, top }: Tint) {
-  m.customProgramCacheKey = () => 'tint';
-  m.onBeforeCompile = (shader) => {
-    shader.uniforms.tint = { value: map };
-    shader.uniforms.tintTop = top;
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying float vHeight;')
-      .replace(
-        '#include <project_vertex>',
-        '#include <project_vertex>\nvHeight = (modelMatrix * vec4(transformed, 1.0)).z;',
-      );
-    shader.fragmentShader = shader.fragmentShader
-      .replace(
-        '#include <common>',
-        '#include <common>\nvarying float vHeight;\nuniform sampler2D tint;\nuniform float tintTop;',
-      )
-      .replace(
-        '#include <color_fragment>',
-        `#include <color_fragment>
-        diffuseColor.rgb = texture2D(tint, vec2(vHeight / tintTop, 0.5)).rgb;`,
-      );
-  };
-}
+const tintStep = ({ map, top }: Tint): Step => ({
+  name: 'tint',
+  uniforms: { tint: { value: map }, tintTop: top },
+  head: 'uniform sampler2D tint;\nuniform float tintTop;',
+  color: 'diffuseColor.rgb = texture2D(tint, vec2(vPlace.z / tintTop, 0.5)).rgb;',
+});
 
 /** Tints what faces down and is less steep than so many degrees, unless it lies on the plate. */
-function addOverhangs(m: THREE.Material, degrees: number) {
-  const color = new THREE.Color(OVERHANG);
-  m.customProgramCacheKey = () => 'overhangs';
-  m.onBeforeCompile = (shader) => {
-    shader.uniforms.overhang = { value: color };
-    shader.uniforms.least = { value: Math.cos((degrees * Math.PI) / 180) };
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vPlace;')
-      .replace(
-        '#include <project_vertex>',
-        '#include <project_vertex>\nvPlace = (modelMatrix * vec4(transformed, 1.0)).xyz;',
-      );
-    shader.fragmentShader = shader.fragmentShader
-      .replace(
-        '#include <common>',
-        '#include <common>\nvarying vec3 vPlace;\nuniform vec3 overhang;\nuniform float least;',
-      )
-      .replace(
-        '#include <color_fragment>',
-        `#include <color_fragment>
-        vec3 faces = normalize(cross(dFdx(vPlace), dFdy(vPlace)));
-        if (-faces.z > least && vPlace.z > 0.1) diffuseColor.rgb = overhang;`,
-      );
-  };
-}
+const overhangStep = (degrees: number): Step => ({
+  name: 'overhangs',
+  uniforms: {
+    overhang: { value: new THREE.Color(OVERHANG) },
+    least: { value: Math.cos((degrees * Math.PI) / 180) },
+  },
+  head: 'uniform vec3 overhang;\nuniform float least;',
+  color: `
+    vec3 faces = normalize(cross(dFdx(vPlace), dFdy(vPlace)));
+    if (-faces.z > least && vPlace.z > 0.1) diffuseColor.rgb = overhang;`,
+});
 
 /** What a surface looks like. */
 export interface Style {
@@ -213,11 +237,16 @@ export interface Style {
   level?: number;
   /** Only this side of a cut. */
   half?: Half;
+  /** How high the first layer is and how high the others are, to show their lines. */
+  layers?: [first: number, others: number];
+  /** Just opened, and shown only as far as it has grown. */
+  growing?: boolean;
 }
 
 const materials = new Map<string, THREE.MeshStandardMaterial>();
-export function materialFor({ color, type, look: state, level = 0, half }: Style) {
-  const key = `${type === 'part' ? color : type}|${state}|${level}|${half}`;
+export function materialFor(style: Style) {
+  const { color, type, look: state, level = 0, half, layers, growing } = style;
+  const key = [type === 'part' ? color : type, state, level, half, layers, growing].join('|');
   let m = materials.get(key);
   if (m) return m;
   const helper = type !== 'part';
@@ -245,9 +274,15 @@ export function materialFor({ color, type, look: state, level = 0, half }: Style
     polygonOffsetUnits: -4 * level,
     clippingPlanes: half ? [HALVES[half]] : null,
   });
-  if (!helper && tint) addTint(m, tint);
-  else if (!helper && steep) addOverhangs(m, Number(steep[1]));
-  else if (!helper) addBands(m, bands);
+  if (!helper) {
+    const colors = tint
+      ? [tintStep(tint)]
+      : steep
+        ? [overhangStep(Number(steep[1]))]
+        : bandStep(bands);
+    const lines = layers ? [layerStep(...layers)] : [];
+    addSteps(m, [...colors, ...lines, ...(growing ? [growthStep] : [])]);
+  }
   if (state === 'outside') {
     m.emissive.set('#d3202a');
     m.emissiveIntensity = 0.55;
@@ -266,30 +301,16 @@ export function inkFor(color: string): string {
 export const HATCH = new THREE.Vector3(1, 1, 0);
 
 /** Fine stripes, as in technical drawings, on what was inside before the cut. */
-function addHatch(m: THREE.Material) {
-  const before = m.onBeforeCompile;
-  const key = m.customProgramCacheKey();
-  m.customProgramCacheKey = () => `${key} hatch`;
-  m.onBeforeCompile = (shader, renderer) => {
-    before.call(m, shader, renderer);
-    shader.uniforms.hatch = { value: HATCH };
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nuniform vec3 hatch;\nvarying float vHatch;')
-      .replace(
-        '#include <project_vertex>',
-        '#include <project_vertex>\nvHatch = dot((modelMatrix * vec4(transformed, 1.0)).xyz, hatch);',
-      );
-    shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying float vHatch;')
-      .replace(
-        '#include <color_fragment>',
-        `#include <color_fragment>
-        float soft = fwidth(vHatch) * 1.5;
-        float stripe = smoothstep(0.5 - soft, 0.5 + soft, abs(fract(vHatch) * 2.0 - 1.0));
-        diffuseColor.rgb *= mix(0.8, 1.0, mix(stripe, 0.5, clamp(soft * 1.5, 0.0, 1.0)));`,
-      );
-  };
-}
+const hatchStep: Step = {
+  name: 'hatch',
+  uniforms: { hatch: { value: HATCH } },
+  head: 'uniform vec3 hatch;',
+  color: `
+    float across = dot(vPlace, hatch);
+    float soft = fwidth(across) * 1.5;
+    float stripe = smoothstep(0.5 - soft, 0.5 + soft, abs(fract(across) * 2.0 - 1.0));
+    diffuseColor.rgb *= mix(0.8, 1.0, mix(stripe, 0.5, clamp(soft * 1.5, 0.0, 1.0)));`,
+};
 
 /**
  * The face of a cut, wherever the stencil buffer counts more ways into the solid than out of it. What is
@@ -317,8 +338,7 @@ export function capFor(color: string, hole = false): THREE.Material {
     stencilZFail: THREE.ReplaceStencilOp,
     stencilZPass: THREE.ReplaceStencilOp,
   });
-  addBands(m, bands);
-  if (!hole) addHatch(m);
+  addSteps(m, [...bandStep(bands), ...(hole ? [] : [hatchStep])]);
   materials.set(key, m);
   return m;
 }

@@ -21,7 +21,8 @@ import { presetFor } from '../local/fit.ts';
 import { lookAtAll } from '../local/printers.ts';
 import { set, useApp } from '../project/store.ts';
 import type { Project } from '../project/types.ts';
-import { changedSettings, choiceLabel, labelOf, readable } from '../settings/edit.ts';
+import { changedSettings, choiceLabel, readable } from '../settings/edit.ts';
+import { nameOf, PLATE_TEMPERATURE } from '../settings/names.ts';
 import { purgePair } from '../settings/resolve.ts';
 import { savedPresets } from '../settings/saved.ts';
 import { at, list, num } from '../settings/values.ts';
@@ -171,14 +172,6 @@ function FilamentEditor({ slot }: { slot: number }) {
   const saved = savedPresets('filament');
   const fits = catalog.filaments(project.printer.preset);
   const paint = (color: string) => act(setFilament({ number: slot + 1, color }));
-  const plate = `${
-    {
-      'Textured PEI Plate': 'textured_plate_temp',
-      'High Temp Plate': 'hot_plate_temp',
-      'Engineering Plate': 'eng_plate_temp',
-      'Cool Plate': 'cool_plate_temp',
-    }[project.bedType] ?? 'textured_plate_temp'
-  }`;
   return (
     <>
       <div className="swatches" role="group" aria-label="Colour">
@@ -214,7 +207,12 @@ function FilamentEditor({ slot }: { slot: number }) {
       />
       <details>
         <summary>Temperatures and flow</summary>
-        {['nozzle_temperature', plate, 'filament_flow_ratio', 'filament_max_volumetric_speed']
+        {[
+          'nozzle_temperature',
+          PLATE_TEMPERATURE[project.bedType],
+          'filament_flow_ratio',
+          'filament_max_volumetric_speed',
+        ]
           .filter((k) => schema.options[k])
           .map((k) => (
             <Field key={k} k={k} where={{ kind: 'filament', slot }} />
@@ -666,7 +664,7 @@ function SupportWord() {
 }
 
 const BRIMS: Record<string, [word: string, label: string, note?: string]> = {
-  auto_brim: ['a brim if needed', 'If needed', 'where the footprint is small'],
+  auto_brim: ['a brim if needed', 'If needed', 'for small footprints'],
   no_brim: ['no brim', 'None'],
   outer_only: ['a brim', 'Around the outside'],
   outer_and_inner: ['a brim inside and out', 'Outside and inside'],
@@ -713,7 +711,7 @@ function MoreWords() {
         ? project.filaments[where.slot ?? 0].changes[key]
         : project[where.kind === 'printer' ? 'printer' : 'process'].changes[key];
     const v = readable(def, at(raw) ?? '');
-    const name = labelOf(key, def).toLowerCase();
+    const name = nameOf(key, def).toLowerCase();
     // “bottom shell layers 10”, not “bottom shell layers 10 layers”
     const [value, unit = ''] = v.split(' ');
     const said = def.enumValues ? v.toLowerCase() : unit && name.includes(unit) ? value : v;
@@ -727,7 +725,7 @@ function MoreWords() {
       <Word
         key={`${key}${where.slot}`}
         changed
-        title={labelOf(key, def)}
+        title={nameOf(key, def)}
         panel={() => <Field k={key} where={where} open />}
       >
         {text}

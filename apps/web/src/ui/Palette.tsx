@@ -2,7 +2,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { act, commands, execute } from '../commands/registry.ts';
 import { set, useApp } from '../project/store.ts';
-import { kindOf, labelOf, placeOf, readable, searchSettings, valueAt } from '../settings/edit.ts';
+import { kindOf, placeOf, readable, relevant, searchSettings, valueAt } from '../settings/edit.ts';
+import { nameOf } from '../settings/names.ts';
+import { About } from './About.tsx';
 import { Keys } from './bits.tsx';
 import { Field } from './Field.tsx';
 import { useSetup } from './use.ts';
@@ -42,7 +44,8 @@ function Dialog() {
     .toSorted((a, b) => rank(a.name) - rank(b.name))
     .filter((c) => c.menu && (c.menu.when?.() ?? true))
     .filter((c) => words.every((w) => fold(`${c.menu!.label} ${c.title}`).includes(w)));
-  const keys = query.trim() ? searchSettings(schema, query).slice(0, 9) : [];
+  const counts = (k: string) => relevant(schema, catalog, project, k);
+  const keys = query.trim() ? searchSettings(schema, query, counts).slice(0, 9) : [];
   const entries = [
     ...menu.map((c) => ({
       id: c.name,
@@ -58,7 +61,7 @@ function Dialog() {
       const v = valueAt(schema, catalog, project, k, { kind: kindOf(def) });
       return {
         id: k,
-        label: labelOf(k, def),
+        label: nameOf(k, def),
         side: (
           <small>
             {placeOf(k)} <b>{readable(def, v.value, v.inherited).slice(0, 28)}</b>
@@ -123,6 +126,7 @@ function Dialog() {
             ))}
             {!entries.length && <li className="hint">Nothing fits “{query}”.</li>}
           </ul>
+          <About />
         </>
       )}
     </dialog>

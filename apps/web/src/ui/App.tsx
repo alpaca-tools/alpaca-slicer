@@ -1,9 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { z } from 'zod';
-import { openBytes, removePlate, showPlate, undo } from '../commands/objects.ts';
+import { openBytes, openExample, removePlate, showPlate, undo } from '../commands/objects.ts';
 import { act, command, commands, execute } from '../commands/registry.ts';
 import { app, itemsOn, set, useApp } from '../project/store.ts';
 import { mountViewer, unmountViewer, viewer } from '../viewer/viewer.ts';
+import { About } from './About.tsx';
 import { isMac, Keys, useKey } from './bits.tsx';
 import { cutKey } from './CutBar.tsx';
 import { LayerSlider, ViewSwitch } from './Layers.tsx';
@@ -173,9 +174,14 @@ function Start() {
       <p>
         3MF, STL or OBJ. It stays on this computer: the slicing happens right here in the browser.
       </p>
-      <button type="button" className="primary" onClick={() => act(pickFile({}))}>
-        Open file
-      </button>
+      <div className="ways">
+        <button type="button" className="primary" onClick={() => act(pickFile({}))}>
+          Open file
+        </button>
+        <button type="button" className="plain" onClick={() => act(openExample({}))}>
+          Try it with an alpaca
+        </button>
+      </div>
     </div>
   );
 }
@@ -310,6 +316,7 @@ export function App() {
                 <Start />
               )}
             </div>
+            {!here && <About />}
             {here && (
               <div className="side">
                 <button

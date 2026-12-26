@@ -3,6 +3,7 @@ import type { Config, OptionDef, Schema } from '../engine/types.ts';
 import type { Item, Project } from '../project/types.ts';
 import type { Catalog, PresetKind } from './catalog.ts';
 import { PAGES } from './layout.ts';
+import { nameOf } from './names.ts';
 import { matters } from './relevance.ts';
 import { type Choice, layerOf, resolve } from './resolve.ts';
 import { at, defaultOf, entryType, isList, list, parseInput, same } from './values.ts';
@@ -30,7 +31,7 @@ export function configOf(schema: Schema, catalog: Catalog, project: Project): Co
 
 /** Settings nobody should change by hand: what Orca derives, or what makes no sense for Bambu printers. */
 const HIDDEN =
-  /^(print_host|printhost|host_type|printer_technology|inherits|compatible_|upward_|default_(filament|print)_profile|default_bed_type|printer_(model|variant)|.*_extruder_(id|variant)|extruder_(type|variant_list|max_nozzle_count|colour)|physical_extruder|master_extruder|default_nozzle_volume|filament_dev_|bed_custom_|thumbnails|calib_|wiping_volumes|wipe_tower_[xy]$|parallel_print|support_parallel|filament_(colour|multi_colour|colour_type|ids|settings_id|map|self_index)|flashforge|belt_|imex_|nozzle_flush_dataset|gcode_flavor|flush_volumes|curr_bed_type|post_process|.*mixed_color.*)/;
+  /^(print_host|printhost|host_type|printer_technology|inherits|compatible_|upward_|default_(filament|print)_profile|default_bed_type|printer_(model|variant)|.*_extruder_(id|variant)|extruder_(type|variant_list|max_nozzle_count|colour)|physical_extruder|master_extruder|default_nozzle_volume|filament_dev_|bed_custom_|thumbnails|calib_|wiping_volumes|wipe_tower_[xy]$|parallel_print|support_parallel|filament_(colour|multi_colour|colour_type|ids|settings_id|map|self_index)|flashforge|belt_|imex_|nozzle_flush_dataset|gcode_flavor|flush_volumes|curr_bed_type|post_process|.*mixed_color.*|.*plugin.*|is_imex|enable_belt_)/;
 
 export const isEditable = (key: string, def: OptionDef | undefined): def is OptionDef =>
   !!def && def.type !== 'none' && !def.readonly && def.scope !== 'other' && !HIDDEN.test(key);
@@ -202,14 +203,21 @@ const SYNONYMS: Array<[RegExp, string]> = [
   [/\btolerance\b/, 'compensation'],
 ];
 
-/** Settings that fit the words, best first. */
-export function searchSettings(schema: Schema, query: string): string[] {
+/** How likely it is that someone looks for a setting of the print, and not of the filament or the printer. */
+const NEAR: Partial<Record<string, number>> = { print: 5, filament: 1 };
+
+/** Settings that fit the words, best first. What does something right now goes before what doesn't. */
+export function searchSettings(
+  schema: Schema,
+  query: string,
+  counts: (key: string) => boolean = () => true,
+): string[] {
   const plain = fold(query.trim());
   if (!plain) return [];
   let words = plain.split(/\s+/);
   const extra = SYNONYMS.filter(([p]) => p.test(plain)).flatMap(([, w]) => w.split(' '));
   const score = (key: string, def: OptionDef): number => {
-    const name = fold(def.fullLabel || def.label);
+    const name = fold(nameOf(key, def));
     const id = fold(key);
     if (id === plain || name === plain) return 1000;
     let total = 0;
@@ -222,6 +230,8 @@ export function searchSettings(schema: Schema, query: string): string[] {
       else return 0;
     }
     total += { simple: 4, advanced: 1.5, expert: 0 }[def.mode] ?? 0;
+    total += NEAR[def.scope] ?? 0;
+    if (!counts(key)) total -= 6;
     return total - name.length / 60;
   };
   const rank = () =>
@@ -277,9 +287,6 @@ export function changedSettings(project: Project): Array<{ key: string; where: W
     out.push({ key, where: { kind: 'printer' } });
   return out;
 }
-
-export const labelOf = (key: string, def: OptionDef | undefined): string =>
-  def?.fullLabel || def?.label || key.replaceAll('_', ' ');
 
 export function choiceLabel(def: OptionDef, value: string): string {
   const i = def.enumValues?.indexOf(value) ?? -1;

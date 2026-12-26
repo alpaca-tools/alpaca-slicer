@@ -22,9 +22,20 @@ import { BedView } from './bed.ts';
 import { colorizer } from './colors.ts';
 import { CutView } from './cut.ts';
 import { type Grip, Grips } from './grips.ts';
-import { addLights, BARE, bandsOf, colorOf, inksOf, type Look, tintBy } from './model.ts';
+import {
+  addLights,
+  BARE,
+  bandsOf,
+  colorOf,
+  GROWN,
+  inksOf,
+  type Look,
+  materialFor,
+  tintBy,
+} from './model.ts';
 import { Painter } from './painter.ts';
 import { PartView } from './part.ts';
+import { type Body, Shade } from './shade.ts';
 import { ToolpathView } from './toolpath.ts';
 import { TowerView } from './tower.ts';
 
@@ -80,6 +91,7 @@ export class Viewer {
   private models = new THREE.Group();
   private shown = new Map<string, Shown>();
   private bed = new BedView();
+  private shade = new Shade();
   private paths = new ToolpathView();
   private tower = new TowerView();
   private towerDrag: { plane: THREE.Plane; from: THREE.Vector3; by: THREE.Vector3 } | null = null;
@@ -136,6 +148,7 @@ export class Viewer {
     this.renderer.localClippingEnabled = true;
     this.camera.up.set(0, 0, 1);
     addLights(this.scene, this.camera);
+    this.bed.setShade(this.shade.map);
     this.brackets.renderOrder = 3;
     this.spot.visible = false;
     this.spot.renderOrder = 4;
@@ -222,6 +235,7 @@ export class Viewer {
       useApp.subscribe((s, b) => this.sync(s, b)),
     );
     this.resize();
+    this.warmUp();
     this.sync(app(), null);
     this.view('iso', false);
     const loop = (t: number) => {
@@ -233,6 +247,7 @@ export class Viewer {
 
   dispose() {
     cancelAnimationFrame(this.frame);
+    clearTimeout(this.late);
     for (const f of this.stop) f();
     this.turn.dispose();
     this.grips.dispose();
@@ -240,6 +255,7 @@ export class Viewer {
     this.controls.dispose();
     this.paths.dispose();
     this.tower.dispose();
+    this.shade.dispose();
     this.bed.dispose();
     this.renderer.dispose();
   }
@@ -252,6 +268,7 @@ export class Viewer {
   private tick(now: number) {
     if (this.flight) this.fly(now);
     else if (this.controls.enabled) this.controls.update();
+    if (this.growth) this.grow(now, this.growth);
     if (!this.dirty) {
       this.last = 0;
       return;
@@ -263,11 +280,66 @@ export class Viewer {
     }
     this.last = now;
     this.cutter.turn(this.camera);
+    this.bed.light(this.controls.target, this.camera.position.distanceTo(this.controls.target));
+    this.castShadows();
     this.renderer.render(this.scene, this.camera);
     const { clientWidth, clientHeight } = this.canvas;
     this.grips.place(this.camera, clientWidth, clientHeight);
     this.cutter.follow(this.camera, clientWidth, clientHeight);
   }
+
+  /** A print that was just opened grows out of the plate. */
+  private growth: { top: number; t0: number } | null = null;
+
+  private startGrowth(items: Item[]) {
+    const top = Math.max(...items.map((i) => itemBox(i).max[2]));
+    if (calm.matches || !(top > 0)) return;
+    this.growth = { top, t0: 0 };
+    GROWN.value = top * 0.1;
+  }
+
+  private grow(now: number, growth: NonNullable<Viewer['growth']>) {
+    // From its first frame on, however long the graphics card took for that.
+    growth.t0 ||= now;
+    const t = (now - growth.t0) / 620;
+    GROWN.value = growth.top * (0.1 + 0.95 * (1 - (1 - Math.min(t, 1)) ** 2));
+    if (t >= 1) {
+      this.growth = null;
+      this.syncModels(app());
+    }
+    this.invalidate();
+  }
+
+  /** Has the graphics card ready before the first model comes, which then shows sooner. */
+  private warmUp() {
+    const stage = new THREE.Group();
+    for (const growing of [true, false]) {
+      const layers: [number, number] = [0.2, 0.2];
+      const material = materialFor({ color: '#ffffff', type: 'part', look: '', layers, growing });
+      stage.add(new THREE.Mesh(new THREE.BufferGeometry(), material));
+    }
+    this.renderer.compileAsync(stage, this.camera, this.scene).catch(() => {});
+  }
+
+  /** Of what will be printed, up to the layer that is shown. */
+  private castShadows() {
+    this.models.updateMatrixWorld();
+    const bodies: Body[] = [];
+    for (const { item, parts } of this.shown.values()) {
+      if (!item.printable) continue;
+      for (const part of item.parts) {
+        const solid = part.type === 'part' && parts.get(part.id)?.object;
+        if (solid) bodies.push({ geometry: solid.geometry, matrix: solid.matrixWorld });
+      }
+    }
+    const { width, depth } = this.size;
+    const top = this.paths.object.visible ? this.paths.top : this.growth ? GROWN.value : 1e4;
+    // With very many triangles the shadow comes a little later, so that nothing stutters.
+    if (this.shade.update(this.renderer, bodies, width, depth, top)) return;
+    clearTimeout(this.late);
+    this.late = setTimeout(() => this.invalidate(), 60);
+  }
+  private late: ReturnType<typeof setTimeout> | undefined;
 
   setInset(bottom: number, side = this.side) {
     if (Math.abs(bottom - this.inset) < 2 && side === this.side) return;
@@ -300,6 +372,7 @@ export class Viewer {
       !!before &&
       !itemsOn(before.project, before.plate).length &&
       itemsOn(s.project, s.plate).length;
+    if (opened) this.startGrowth(itemsOn(s.project, s.plate));
     if (
       !before ||
       s.project !== before.project ||
@@ -344,6 +417,12 @@ export class Viewer {
     const config = schema && catalog ? configOf(schema, catalog, s.project) : {};
     const bands = schema && catalog ? bandsOf(s.project, s.plate, schema, catalog) : '';
     this.bands = bands;
+    this.layersOf = (item) => {
+      if (s.project.adaptive !== undefined || item.layerHeights) return;
+      const { first, even } = limitsFor({ ...config, ...item.settings });
+      return [first, even];
+    };
+    const growing = !!this.growth;
     const least = layer === 'support' ? `~${num(config.support_threshold_angle) || 30}` : '';
     const bare = layer === 'color' ? '' : BARE + least;
     const { least: thin, most: thick } = limitsFor(config);
@@ -365,7 +444,19 @@ export class Viewer {
             : '';
       const inside = s.selection.includes(item.id) ? (s.part ?? 'all') : '';
       const tint = tintOf(item);
-      const key = `${look}|${layer}|${filaments}${bands}${bare}${tint}|${surface}|${inside}`;
+      const layers = this.layersOf(item);
+      const key = [
+        look,
+        layer,
+        filaments,
+        bands,
+        bare,
+        tint,
+        surface,
+        inside,
+        layers,
+        growing,
+      ].join('|');
       const old = this.shown.get(item.id);
       if (old && old.item === item && old.key === key) continue;
       const group = old?.group ?? new THREE.Group();
@@ -395,6 +486,8 @@ export class Viewer {
           coat,
           inks: tint ? () => tint : inks,
           rank,
+          layers,
+          growing,
         });
         view.object.visible = solid || !surface;
       }
@@ -415,6 +508,8 @@ export class Viewer {
 
   /** What `bandsOf` said last. */
   private bands = '';
+  /** The layers of an object, to show their lines; nothing where they are not all as high. */
+  private layersOf: (item: Item) => [number, number] | undefined = () => undefined;
 
   /** An object that is about to be cut is shown by the cut view instead. */
   private syncCut(s: State, before: State | null) {
@@ -434,6 +529,7 @@ export class Viewer {
           coat: this.painter.coatOf(part, 'color'),
           inks: inksOf(project, 'color'),
           rank: item!.parts.indexOf(part),
+          layers: this.layersOf(item!),
         }),
       },
       item ? `${round(cutRange(item, cut).at, 0.1)} mm` : '',
@@ -592,20 +688,37 @@ export class Viewer {
       box.expandByPoint(new THREE.Vector3(...b.min)).expandByPoint(new THREE.Vector3(...b.max));
     }
     const { width, depth } = this.size;
-    if (box.isEmpty())
-      box.set(new THREE.Vector3(0, 0, 0), new THREE.Vector3(width, depth, width * 0.12));
+    if (box.isEmpty()) box.set(new THREE.Vector3(), new THREE.Vector3(width, depth, 0));
     return box;
+  }
+
+  /** How far away the camera has to be, looking `way` at the middle of a box, to see all of it. */
+  private distanceFor(box: THREE.Box3, way: THREE.Vector3): number {
+    const { clientWidth: w, clientHeight: h } = this.canvas;
+    const tan = Math.tan((this.camera.fov * Math.PI) / 360);
+    const up = tan * Math.max(0.35, 1 - this.inset / (h || 1));
+    const across = tan * Math.max(0.3, 1 - this.side / (w || 1)) * this.camera.aspect;
+    // Things that are smaller than this stay small, so that one sees how small they are.
+    let distance = 26 / Math.sin(Math.atan(Math.min(up, across)));
+    const right = new THREE.Vector3().crossVectors(this.camera.up, way).normalize();
+    const top = new THREE.Vector3().crossVectors(way, right);
+    const half = box.getSize(new THREE.Vector3()).multiplyScalar(0.5);
+    for (let corner = 0; corner < 8; corner++) {
+      const c = new THREE.Vector3(
+        corner & 1 ? half.x : -half.x,
+        corner & 2 ? half.y : -half.y,
+        corner & 4 ? half.z : -half.z,
+      );
+      const need = Math.max(Math.abs(c.dot(right)) / across, Math.abs(c.dot(top)) / up);
+      distance = Math.max(distance, c.dot(way) + need * 1.12);
+    }
+    return distance;
   }
 
   private aim(box: THREE.Box3, way: THREE.Vector3, animate: boolean) {
     const center = box.getCenter(new THREE.Vector3());
-    const radius = Math.max(26, box.getSize(new THREE.Vector3()).length() / 2);
     this.framed = way.clone();
-    const { clientWidth: w, clientHeight: h } = this.canvas;
-    const free = Math.max(0.35, 1 - this.inset / (h || 1));
-    const across = Math.max(0.3, 1 - this.side / (w || 1)) * this.camera.aspect;
-    const half = Math.atan(Math.tan((this.camera.fov * Math.PI) / 360) * Math.min(free, across));
-    const to = center.clone().addScaledVector(way, (radius / Math.sin(half)) * 1.02);
+    const to = center.clone().addScaledVector(way, this.distanceFor(box, way));
     if (!animate || calm.matches) {
       this.camera.position.copy(to);
       this.controls.target.copy(center);

@@ -10,7 +10,6 @@ import {
   configOf,
   isEditable,
   kindOf,
-  labelOf,
   mayOwn,
   parseSetting,
   placeOf,
@@ -22,6 +21,7 @@ import {
   type Where,
   withSetting,
 } from '../settings/edit.ts';
+import { nameOf } from '../settings/names.ts';
 import { purgePair } from '../settings/resolve.ts';
 import { forgetPreset, savedPresets, savePreset } from '../settings/saved.ts';
 import { entryType, list, parseInput } from '../settings/values.ts';
@@ -68,11 +68,11 @@ function whereFor(
   if (at.object) {
     const item = findItem(at.object);
     if (!mayOwn(def))
-      throw new Error(`${labelOf(key, def)} applies to the whole print, not to one object.`);
+      throw new Error(`${nameOf(key, def)} applies to the whole print, not to one object.`);
     if (!at.part) return { kind: 'object', object: item.id };
     const part = findPart(item, at.part);
     if (!mayOwn(def, true))
-      throw new Error(`${labelOf(key, def)} applies to a whole object, not to one of its parts.`);
+      throw new Error(`${nameOf(key, def)} applies to a whole object, not to one of its parts.`);
     if (part.type !== 'part' && part.type !== 'modifier')
       throw new Error(`“${part.name}” is not printed, so it has no settings.`);
     return { kind: 'object', object: item.id, part: part.id };
@@ -89,7 +89,7 @@ function describe(key: string, where?: Where) {
   const v = valueAt(schema, catalog, project, key, w);
   return {
     key,
-    name: labelOf(key, def),
+    name: nameOf(key, def),
     value: spoken(v.value),
     ...(v.inherited === undefined ? {} : { default: v.inherited }),
     ...(v.changed ? { preset_value: spoken(v.before) } : {}),
@@ -106,7 +106,8 @@ export const findSettings = command({
   effect: 'none',
   run({ query, limit }) {
     const { schema, catalog, project } = loaded();
-    const keys = searchSettings(schema, query);
+    const counts = (key: string) => relevant(schema, catalog, project, key);
+    const keys = searchSettings(schema, query, counts);
     return {
       settings: keys.slice(0, limit).map((key) => {
         const def = schema.options[key];
@@ -170,10 +171,10 @@ export const changeSettings = command({
       spots.set(key, where);
       const old = valueAt(s.schema, s.catalog, project, key, where).value;
       project = withSetting(s.schema, s.catalog, project, key, value, where);
-      return { key, name: labelOf(key, def), from: spoken(old), to: spoken(value) };
+      return { key, name: nameOf(key, def), from: spoken(old), to: spoken(value) };
     });
     commit(
-      done.length === 1 ? labelOf(done[0].key, s.schema.options[done[0].key]) : 'Settings',
+      done.length === 1 ? nameOf(done[0].key, s.schema.options[done[0].key]) : 'Settings',
       project,
       merge && `${merge}:${entries.map(([k]) => k).join()}`,
     );

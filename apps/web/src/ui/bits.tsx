@@ -11,6 +11,7 @@ import {
 import { hex, ramp } from '../viewer/colors.ts';
 
 export const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
+const touch = matchMedia('(pointer: coarse)');
 
 export function Keys({ keys }: { keys: string }) {
   const names: Record<string, string> = {
@@ -42,10 +43,23 @@ export function Pop({ label, className = '', title, wide, side = 'top', children
 
   useLayoutEffect(() => {
     if (!open) return;
+    let placed = false;
     const place = () => {
       const p = panel.current;
       const b = button.current;
-      if (!p || !b) return;
+      // Its content is there before it shows, and has no size until then.
+      if (!p?.offsetHeight || !b) return;
+      put(p, b);
+      if (placed) return;
+      placed = true;
+      p.querySelector('.scroll [aria-checked="true"]')?.scrollIntoView({ block: 'center' });
+      // On a phone a search field would bring up the keyboard, over the list that is to be read.
+      const first = touch.matches ? '[data-first]:not(input)' : '[data-first]';
+      const any = touch.matches ? 'button' : 'input, button, [tabindex="0"]';
+      const target = p.querySelector<HTMLElement>(first) ?? p.querySelector<HTMLElement>(any);
+      target?.focus({ preventScroll: true });
+    };
+    const put = (p: HTMLElement, b: HTMLElement) => {
       const r = b.getBoundingClientRect();
       const { offsetWidth: w, offsetHeight: h } = p;
       const gap = 10;
@@ -58,8 +72,10 @@ export function Pop({ label, className = '', title, wide, side = 'top', children
         return;
       }
       const x = inside(r.left - 14, w, innerWidth);
-      // Above the whole sentence, so that it stays readable.
-      const line = b.closest('.sentence')?.getBoundingClientRect().top ?? r.top;
+      // Above all of the text, so that it stays readable.
+      const words = b.closest('.bottom')?.querySelector('.words')?.getBoundingClientRect();
+      const over = words && words.top < r.top && x < words.right && x + w > words.left;
+      const line = over ? words.top : r.top;
       const above = line - gap - h;
       const below = r.bottom + gap;
       const up =
@@ -73,10 +89,6 @@ export function Pop({ label, className = '', title, wide, side = 'top', children
     const watch = new ResizeObserver(place);
     if (panel.current) watch.observe(panel.current);
     addEventListener('resize', place);
-    const first = panel.current?.querySelector<HTMLElement>(
-      '[data-first], input, button, [tabindex="0"]',
-    );
-    first?.focus({ preventScroll: true });
     return () => {
       watch.disconnect();
       removeEventListener('resize', place);
@@ -102,8 +114,10 @@ export function Pop({ label, className = '', title, wide, side = 'top', children
         popover="auto"
         role="dialog"
         className={`pop${wide ? ' wide' : ''}`}
-        // Before, not after: otherwise it shows empty and in the wrong place for a moment.
-        onBeforeToggle={(e) => setOpen(e.newState === 'open')}
+        // Before it opens, or it would show empty and in the wrong place for a moment. But only after it has
+        // closed, or the focus would vanish with what is in it, and not go back to the button.
+        onBeforeToggle={(e) => e.newState === 'open' && setOpen(true)}
+        onToggle={(e) => e.newState === 'closed' && setOpen(false)}
       >
         {open && children(close)}
       </div>
@@ -313,19 +327,25 @@ export function Finder({
   const list = useRef<HTMLDivElement>(null);
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   const found = options.filter((o) => words.every((w) => o.text.toLowerCase().includes(w)));
-  useEffect(() => {
-    list.current?.querySelector('[aria-checked="true"]')?.scrollIntoView({ block: 'center' });
-  }, []);
+  // After a search the whole list is back, at the choice.
+  useLayoutEffect(() => {
+    const chosen = query ? null : list.current?.querySelector('[aria-checked="true"]');
+    chosen?.scrollIntoView({ block: 'center' });
+  }, [query]);
   return (
     <div className="finder">
       <input
         type="search"
+        data-first
         placeholder={placeholder}
         aria-label={placeholder}
         value={query}
         onChange={(e) => setQuery(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === 'Enter' && found[0]) onChange(found[0].id);
+          if (e.key === 'Enter' && words.length && found[0]) {
+            onChange(found[0].id);
+            setQuery('');
+          }
           if (e.key === 'ArrowDown') {
             e.preventDefault();
             list.current?.querySelector<HTMLElement>('button')?.focus();

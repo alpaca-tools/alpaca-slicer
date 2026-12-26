@@ -40,6 +40,29 @@ test('a changed word changes the print', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'no supports' })).toBeVisible();
 });
 
+test('opens a menu at the choice, ready to type', async ({ page }) => {
+  await start(page);
+  await open(page, table());
+  await page.getByRole('button', { name: 'PLA Basic' }).click();
+  await expect(page.getByRole('radio', { name: /^Bambu PLA Basic PLA$/ })).toBeInViewport();
+  await expect(page.getByPlaceholder('Find a filament')).toBeFocused();
+  await page.keyboard.type('petg basic');
+  await page.keyboard.press('Enter');
+  const word = page.getByRole('button', { name: 'PETG Basic' });
+  await expect(word).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(word).toBeFocused();
+});
+
+test('has an example for those without a file', async ({ page }) => {
+  await start(page);
+  await page.getByRole('button', { name: 'Try it with an alpaca' }).click();
+  await expect(page.locator('.sentence')).toContainText('no supports');
+  const { plates } = await run(page, 'get_project');
+  expect(plates[0].objects).toHaveLength(1);
+  expect(plates[0].objects[0]).toMatchObject({ name: 'Alpaca', bottom_mm: 0 });
+});
+
 test('lets the layers follow the shape', async ({ page }) => {
   await start(page);
   await open(page, house());

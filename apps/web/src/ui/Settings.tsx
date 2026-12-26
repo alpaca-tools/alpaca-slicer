@@ -12,7 +12,7 @@ import {
   type Where,
 } from '../settings/edit.ts';
 import { PAGES } from '../settings/layout.ts';
-import { Options } from './bits.tsx';
+import { Options, Pop } from './bits.tsx';
 import { Field } from './Field.tsx';
 import { useSetup } from './use.ts';
 
@@ -20,6 +20,42 @@ type Level = 'simple' | 'advanced' | 'expert';
 const LEVELS: Level[] = ['simple', 'advanced', 'expert'];
 const KINDS = { print: 'Print', filament: 'Filament', machine: 'Printer' } as const;
 const WHERE = { print: 'process', filament: 'filament', machine: 'printer' } as const;
+
+const PRESETS = { print: 'quality', filament: 'filament', machine: 'printer' } as const;
+
+function SavePreset(preset: { kind: 'quality' | 'filament' | 'printer'; filament: number }) {
+  return (
+    <Pop className="quiet" label="Save preset">
+      {(close) => (
+        <form
+          className="naming"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const name = String(new FormData(e.currentTarget).get('name'));
+            act(savePresetAs({ ...preset, name }));
+            close();
+          }}
+        >
+          <label htmlFor="preset-name">Save these {preset.kind} settings as</label>
+          <input
+            id="preset-name"
+            className="text"
+            name="name"
+            data-first
+            required
+            pattern=".*\S.*"
+            maxLength={80}
+            autoComplete="off"
+            placeholder="Name"
+          />
+          <button type="submit" className="primary">
+            Save
+          </button>
+        </form>
+      )}
+    </Pop>
+  );
+}
 
 export function Settings() {
   const open = useApp((s) => s.panel === 'settings');
@@ -40,8 +76,6 @@ function Panel() {
   useEffect(() => input.current?.focus(), []);
   useEffect(() => localStorage.setItem('alpaca-level', level), [level]);
 
-  const pages = PAGES.filter((p) => p.kind === kind);
-  const page = pages.find((p) => p.title === title) ?? pages[0];
   const visible = (k: string) => {
     const def = schema.options[k];
     return (
@@ -50,6 +84,10 @@ function Panel() {
       relevant(schema, catalog, project, k)
     );
   };
+  const pages = PAGES.filter(
+    (p) => p.kind === kind && p.groups.some((g) => g.keys.some((k) => visible(k))),
+  );
+  const page = pages.find((p) => p.title === title) ?? pages[0];
   const where = (k?: string): Where => {
     const w = k ? kindOf(schema.options[k]) : WHERE[kind];
     return w === 'filament'
@@ -74,7 +112,8 @@ function Panel() {
       <p className="hint">Nothing differs from the presets.</p>
     );
   else if (search.trim()) {
-    const found = searchSettings(schema, search).slice(0, 40);
+    const counts = (k: string) => relevant(schema, catalog, project, k);
+    const found = searchSettings(schema, search, counts).slice(0, 40);
     body = found.length ? (
       <section>
         {found.map((k) => (
@@ -91,7 +130,7 @@ function Panel() {
         <section key={g.title}>
           <h3>{g.title}</h3>
           {keys.map((k) => (
-            <Field key={`${k}${slot}`} k={k} where={where()} />
+            <Field key={`${k}${slot}`} k={k} where={where()} grouped />
           ))}
         </section>
       ) : null;
@@ -173,18 +212,7 @@ function Panel() {
           ]}
           onChange={(id) => setLevel(id as Level)}
         />
-        <button
-          type="button"
-          className="quiet"
-          onClick={() => {
-            const name = prompt('Name for this preset');
-            const what =
-              kind === 'print' ? 'quality' : kind === 'filament' ? 'filament' : 'printer';
-            if (name) act(savePresetAs({ kind: what, name, filament: slot + 1 }));
-          }}
-        >
-          Save as preset
-        </button>
+        <SavePreset kind={PRESETS[kind]} filament={slot + 1} />
       </footer>
     </aside>
   );

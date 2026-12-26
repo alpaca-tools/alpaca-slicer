@@ -74,8 +74,9 @@ export class PartView {
   }
 
   private material(type: Part['type'], color: string, over: 0 | 1) {
-    const { look, half, rank = 0 } = this.dress;
-    return materialFor({ color, type, look, half, level: Math.min(rank, RANKS) * 2 + over });
+    const { look, half, layers, growing, rank = 0 } = this.dress;
+    const level = Math.min(rank, RANKS) * 2 + over;
+    return materialFor({ color, type, look, half, layers, growing, level });
   }
 
   private color(m: THREE.Mesh) {

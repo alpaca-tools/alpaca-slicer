@@ -128,6 +128,11 @@ export class ToolpathView {
     side: THREE.DoubleSide,
   });
 
+  /** How high the shown layers reach. */
+  get top(): number {
+    return this.uniforms.topZ.value;
+  }
+
   /** Lines on the graphics card, for measurements. */
   get lines(): number {
     return this.views.reduce((n, v) => v.groups.reduce((m, g) => m + g.moves.length, n), 0);

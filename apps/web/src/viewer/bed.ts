@@ -9,9 +9,48 @@ const LOOKS: Array<[RegExp, { base: string; line: string; grain: number }]> = [
   [/engineering/i, { base: '#6d7583', line: '#eef1f7', grain: 9 }],
 ];
 
-/** How much light falls on the bed: words over it have to be readable, and the print should stand out. */
-const DAY = new THREE.Color(1.42, 1.42, 1.5);
-const NIGHT = new THREE.Color('#8a82a6');
+/**
+ * How much light falls on the bed, where one looks and far from there: words over it have to be readable, and
+ * the print should stand out. `dark` is what a shadow leaves of it.
+ */
+const DAY = {
+  near: new THREE.Vector3(1.62, 1.6, 1.62),
+  far: new THREE.Vector3(1.12, 1.12, 1.36),
+  dark: new THREE.Vector3(0.3, 0.26, 0.42),
+};
+const NIGHT = {
+  near: new THREE.Vector3(0.72, 0.58, 0.46),
+  far: new THREE.Vector3(0.06, 0.052, 0.27),
+  dark: new THREE.Vector3(0.12, 0.08, 0.2),
+};
+
+/** A pool of light, and the shadows in it. */
+function addLight(m: THREE.Material, uniforms: Record<string, THREE.IUniform>) {
+  m.customProgramCacheKey = () => 'plate';
+  m.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, uniforms);
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform vec3 near;
+        uniform vec3 far;
+        uniform vec3 dark;
+        uniform vec3 pool;
+        uniform vec2 plate;
+        uniform sampler2D shade;`,
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        float away = distance(vMapUv * plate, pool.xy) / pool.z;
+        diffuseColor.rgb *= mix(far, near, exp(-away * away));
+        vec2 shadow = texture2D(shade, vMapUv).rg;
+        float light = (1.0 - 0.75 * shadow.r) * (1.0 - 0.62 * shadow.g);
+        diffuseColor.rgb *= mix(dark, vec3(1.0), light);`,
+      );
+  };
+}
 
 function paint(bed: Bed, type: string): HTMLCanvasElement {
   const look = LOOKS.find(([p]) => p.test(type))?.[1] ?? LOOKS[0][1];
@@ -63,12 +102,30 @@ function paint(bed: Bed, type: string): HTMLCanvasElement {
 export class BedView {
   readonly object = new THREE.Group();
   private key = '';
-  private night = false;
-  private top: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial> | null = null;
+  private uniforms = {
+    near: { value: DAY.near },
+    far: { value: DAY.far },
+    dark: { value: DAY.dark },
+    /** Where the light falls, and how far around that place. */
+    pool: { value: new THREE.Vector3(128, 128, 300) },
+    plate: { value: new THREE.Vector2(256, 256) },
+    shade: { value: null as THREE.Texture | null },
+  };
 
   setNight(night: boolean) {
-    this.night = night;
-    this.top?.material.color.copy(night ? NIGHT : DAY);
+    const { near, far, dark } = night ? NIGHT : DAY;
+    this.uniforms.near.value = near;
+    this.uniforms.far.value = far;
+    this.uniforms.dark.value = dark;
+  }
+
+  setShade(map: THREE.Texture) {
+    this.uniforms.shade.value = map;
+  }
+
+  /** The light goes where one looks, and reaches further from further away. */
+  light(at: THREE.Vector3, distance: number) {
+    this.uniforms.pool.value.set(at.x, at.y, distance * 0.46);
   }
 
   update(bed: Bed, type: string, maxAnisotropy: number) {
@@ -79,13 +136,12 @@ export class BedView {
     const texture = new THREE.CanvasTexture(paint(bed, type));
     texture.colorSpace = THREE.SRGBColorSpace;
     texture.anisotropy = maxAnisotropy;
-    this.top = new THREE.Mesh(
-      new THREE.PlaneGeometry(bed.width, bed.depth),
-      new THREE.MeshBasicMaterial({ map: texture, transparent: true, side: THREE.FrontSide }),
-    );
-    this.top.position.set(bed.width / 2, bed.depth / 2, -0.06);
-    this.top.renderOrder = -2;
-    this.setNight(this.night);
+    const material = new THREE.MeshBasicMaterial({ map: texture, transparent: true });
+    this.uniforms.plate.value.set(bed.width, bed.depth);
+    addLight(material, this.uniforms);
+    const top = new THREE.Mesh(new THREE.PlaneGeometry(bed.width, bed.depth), material);
+    top.position.set(bed.width / 2, bed.depth / 2, -0.06);
+    top.renderOrder = -2;
     // From below, only the outline shows, so that the underside of the print can be looked at.
     const outline = new THREE.LineLoop(
       new THREE.BufferGeometry().setFromPoints(
@@ -98,7 +154,7 @@ export class BedView {
       ),
       new THREE.LineBasicMaterial({ color: '#8b87a3', transparent: true, opacity: 0.5 }),
     );
-    this.object.add(this.top, outline);
+    this.object.add(top, outline);
   }
 
   dispose() {

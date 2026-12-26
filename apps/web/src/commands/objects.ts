@@ -131,6 +131,25 @@ export const openModel = command({
   },
 });
 
+export const openExample = command({
+  name: 'open_example',
+  title: 'Open the example',
+  description:
+    'Puts an example on the plate: an alpaca with glasses, 50 mm high, that prints without supports. Returns the new object.',
+  input: z.object({}),
+  effect: 'modifies',
+  menu: { label: 'Open the example alpaca' },
+  async run(_, { signal }) {
+    const response = await fetch(`${import.meta.env.BASE_URL}alpaca.3mf`, { signal }).catch(
+      () => null,
+    );
+    if (!response?.ok) throw new Error('The example can’t be loaded. Are you offline?');
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    const items = await openBytes([{ name: 'Alpaca.3mf', bytes }]);
+    return { objects: items.map(describeItem) };
+  },
+});
+
 export const addModel = command({
   name: 'add_model',
   title: 'Add model from text',

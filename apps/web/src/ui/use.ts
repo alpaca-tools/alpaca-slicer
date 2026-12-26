@@ -35,9 +35,9 @@ export const change = (
 export const reset = (keys: string[], where?: Where) =>
   act(resetSettings({ keys, ...place(where) }));
 
-/** Black or white, whichever reads better on the colour. */
+/** White as long as large letters read well on the colour, else dark. */
 export function inkOn(hex: string): string {
-  return luminance(hex) > 0.36 ? '#17142a' : '#ffffff';
+  return contrast(hex, '#ffffff') >= 3 ? '#ffffff' : '#17142a';
 }
 
 export function luminance(hex: string): number {

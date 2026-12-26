@@ -9,7 +9,8 @@ import { isLocal } from '../local/client.ts';
 import { modelFile, projectFile } from '../project/export.ts';
 import { app, commit, itemsOn, notify, type PlateResult, set } from '../project/store.ts';
 import type { Plate } from '../project/types.ts';
-import { changedSettings, configOf, labelOf, spoken, valueAt } from '../settings/edit.ts';
+import { changedSettings, configOf, spoken, valueAt } from '../settings/edit.ts';
+import { nameOf } from '../settings/names.ts';
 import { describeEvents } from './layers.ts';
 import { command } from './registry.ts';
 import { describeItem, loaded, round } from './shared.ts';
@@ -126,7 +127,7 @@ export const getProject = command({
         const v = valueAt(s.schema, s.catalog, project, key, where);
         return {
           key,
-          name: labelOf(key, s.schema.options[key]),
+          name: nameOf(key, s.schema.options[key]),
           value: spoken(v.value),
           preset_value: spoken(v.before),
           ...(where.slot !== undefined ? { filament: where.slot + 1 } : {}),
