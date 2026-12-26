@@ -5,7 +5,7 @@
  * Adapted from CubbySlicer (src/engine/worker), AGPL-3.0, see NOTICE.md. The engine's memory can grow
  * during any call and replace its views, so none is kept; every pointer it returns is checked.
  */
-import { determinant, type Mat4, type Mesh } from '@alpaca/formats';
+import { determinant, type Mesh } from '@alpaca/formats';
 import type { Config, JobObject, JobPart, SliceJob, SliceReport } from './types.ts';
 
 export interface EngineModule {
@@ -129,9 +129,13 @@ class Blob {
 }
 
 const flipped = new WeakMap<Uint32Array, Uint32Array>();
-/** The engine takes the winding as it is, so a mirrored part has to be turned inside out first. */
-function windingFor(mesh: Mesh, transform: Mat4): Mesh {
-  if (determinant(transform) >= 0) return mesh;
+/**
+ * The engine takes the winding as it is, so a mirrored part has to be turned inside out first. A painted
+ * one it mirrors itself: how paint divides a triangle depends on the order of its corners.
+ */
+function windingFor({ mesh, transform, paint }: JobPart): Mesh {
+  const painted = Object.values(paint ?? {}).some((list) => list.length);
+  if (determinant(transform) >= 0 || painted) return mesh;
   let indices = flipped.get(mesh.indices);
   if (!indices) {
     indices = mesh.indices.slice();
@@ -148,7 +152,7 @@ function windingFor(mesh: Mesh, transform: Mat4): Mesh {
 function packObjects(objects: JobObject[], blob: Blob, defaults: Config) {
   const part = (p: JobPart, config: Config) => ({
     name: p.name,
-    ...blob.add(windingFor(p.mesh, p.transform)),
+    ...blob.add(windingFor(p)),
     transform: p.transform,
     config,
     ...(p.paint && Object.keys(p.paint).length ? { paint: p.paint } : {}),
