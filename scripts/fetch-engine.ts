@@ -23,6 +23,20 @@ const lock: Lock = JSON.parse(readFileSync(join(root, 'engine.lock.json'), 'utf8
 const out = join(root, 'apps/web/public');
 const cache = join(root, 'node_modules/.cache/alpaca-engine', lock.tag);
 
+/** Servers have bad moments, so it tries a few times. */
+async function get(url: string): Promise<Uint8Array> {
+  for (let attempt = 1; ; attempt++) {
+    const response = await fetch(url).catch((e: Error) => e);
+    if (!(response instanceof Error) && response.ok)
+      return new Uint8Array(await response.arrayBuffer());
+    const reason = response instanceof Error ? response.message : `HTTP ${response.status}`;
+    const passing = response instanceof Error || response.status === 429 || response.status >= 500;
+    if (!passing || attempt === 5) throw new Error(`${basename(url)}: ${reason}`);
+    console.log(`  ${reason}, trying again`);
+    await new Promise((resolve) => setTimeout(resolve, 1000 * 2 ** attempt));
+  }
+}
+
 async function download(url: string, sha256: string): Promise<string> {
   const name = basename(url);
   const path = join(cache, name);
@@ -30,9 +44,7 @@ async function download(url: string, sha256: string): Promise<string> {
   if (existsSync(path) && ok()) return path;
   mkdirSync(cache, { recursive: true });
   console.log(`Downloading ${name}`);
-  const response = await fetch(url);
-  if (!response.ok) throw new Error(`${name}: HTTP ${response.status}`);
-  writeFileSync(path, new Uint8Array(await response.arrayBuffer()));
+  writeFileSync(path, await get(url));
   if (!ok()) {
     rmSync(path);
     throw new Error(`${name} doesn't match the checksum in engine.lock.json.`);
