@@ -93,14 +93,16 @@ test('gives an object, and an area in it, settings of their own', async ({ page 
   await expect
     .poll(
       async () => {
-        await page.mouse.move(x, y - ++dy);
+        // Steps that are too small to jump over the place where it is held.
+        dy += 5;
+        await page.mouse.move(x, y - dy);
         const { center_mm, size_mm } = (await parts())[1];
         return center_mm[2] + size_mm[2] / 2;
       },
-      { intervals: [10] },
+      { intervals: [10], timeout: 30_000 },
     )
     .toBe(20);
-  await page.mouse.move(x, y - dy - 2);
+  await page.mouse.move(x, y - dy - 1);
   await page.mouse.up();
   expect((await parts())[1]).toMatchObject({ type: 'modifier', center_mm: [128, 128, 13.25] });
 
