@@ -113,39 +113,40 @@ test.describe('without a service worker', () => {
     const result = await run(page, 'slice');
     expect(result).toMatchObject({ ok: true, layers: 100 });
   });
-});
 
-test('shows a change at once and the exact result afterwards', async ({ page }) => {
-  // Holds the exact engine back, so that only the quick one can answer.
-  let release = () => {};
-  const held = new Promise<void>((resolve) => {
-    release = resolve;
+  test('shows a change at once and the exact result afterwards', async ({ page }) => {
+    // Holds the exact engine back, so that only the quick one can answer. A service worker would fetch
+    // it past the route.
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route(/engine\/.*\.wasm/, async (route) => {
+      await held;
+      await route.continue();
+    });
+    await start(page);
+    await open(page, table());
+    await expect(page.getByText(/^Takes about .* min and .* g\.$/)).toBeVisible();
+    await page.getByRole('radio', { name: 'Layers' }).click();
+    await expect(page.getByText('70 of 70')).toBeVisible();
+    await expect(page.getByText('Quick preview. The exact one follows.')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Support', exact: true })).toBeHidden();
+
+    await page.getByRole('button', { name: 'no supports' }).click();
+    await page.getByRole('radio', { name: /^Tree/ }).click();
+    await expect(page.getByText(/not counting supports\.$/)).toBeVisible();
+    await expect(page.getByText('Only the exact one shows supports.')).toBeVisible();
+    await run(page, 'change_settings', { settings: { support_type: 'normal(auto)' } });
+    await expect(page.getByRole('button', { name: 'Support', exact: true })).toBeVisible();
+    await expect(page.getByText('Quick preview. The exact one follows.')).toBeVisible();
+
+    release();
+    await sliced(page);
+    await expect(page.getByText(/Quick preview/)).toBeHidden();
+    // The exact one also knows how long it takes.
+    await expect(page.getByRole('button', { name: /^Support .* min$/ })).toBeVisible();
   });
-  await page.route(/engine\/.*\.wasm/, async (route) => {
-    await held;
-    await route.continue();
-  });
-  await start(page);
-  await open(page, table());
-  await expect(page.getByText(/^Takes about .* min and .* g\.$/)).toBeVisible();
-  await page.getByRole('radio', { name: 'Layers' }).click();
-  await expect(page.getByText('70 of 70')).toBeVisible();
-  await expect(page.getByText('Quick preview. The exact one follows.')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Support', exact: true })).toBeHidden();
-
-  await page.getByRole('button', { name: 'no supports' }).click();
-  await page.getByRole('radio', { name: /^Tree/ }).click();
-  await expect(page.getByText(/not counting supports\.$/)).toBeVisible();
-  await expect(page.getByText('Only the exact one shows supports.')).toBeVisible();
-  await run(page, 'change_settings', { settings: { support_type: 'normal(auto)' } });
-  await expect(page.getByRole('button', { name: 'Support', exact: true })).toBeVisible();
-  await expect(page.getByText('Quick preview. The exact one follows.')).toBeVisible();
-
-  release();
-  await sliced(page);
-  await expect(page.getByText(/Quick preview/)).toBeHidden();
-  // The exact one also knows how long it takes.
-  await expect(page.getByRole('button', { name: /^Support .* min$/ })).toBeVisible();
 });
 
 test('offers its commands to agents', async ({ page }) => {
