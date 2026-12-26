@@ -15,6 +15,7 @@ import { PrintDialog } from './Printers.tsx';
 import { Actions, Result } from './Result.tsx';
 import { Sentence } from './Sentence.tsx';
 import { Settings } from './Settings.tsx';
+import { leaveSpots, spotKey } from './SpotBar.tsx';
 import { contrast, inkOn, visibleOn } from './use.ts';
 
 const TYPES = '.3mf,.stl,.obj';
@@ -82,6 +83,7 @@ function hotkey(e: KeyboardEvent) {
   const el = e.target as HTMLElement;
   const typing = el.closest('input:not([type=range]), textarea, select, dialog, [popover]');
   if (e.key === 'Escape' && !typing) {
+    if (app().tool === 'strengthen') return leaveSpots();
     set((s) =>
       s.tool
         ? { tool: null }
@@ -94,7 +96,7 @@ function hotkey(e: KeyboardEvent) {
     return;
   }
   if (!typing && app().tool === 'paint' && app().mode === 'prepare' && paintKey(e)) return;
-  if (!typing && cutKey(e)) return e.preventDefault();
+  if (!typing && (cutKey(e) || spotKey(e))) return e.preventDefault();
   const name = [
     mod && 'mod',
     e.shiftKey && 'shift',

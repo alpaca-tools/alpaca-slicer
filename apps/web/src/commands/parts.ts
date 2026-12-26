@@ -16,6 +16,7 @@ import {
   sizeOf,
 } from '../project/meshes.ts';
 import { SHAPES, type Shape, shapeMesh } from '../project/shapes.ts';
+import { isSpot } from '../project/spots.ts';
 import { app, changeItems, commit, set } from '../project/store.ts';
 import type { Item, Part, Vec3 } from '../project/types.ts';
 import { isEditable, mayOwn, parseSetting } from '../settings/edit.ts';
@@ -40,13 +41,13 @@ const typeInput = z
   .describe(
     '“modifier”: an area with settings of its own; “negative”: a hole; “support_enforcer”: supports wherever something hangs over in it; “support_blocker”: no supports in it; “part”: more material',
   );
-const point = z.tuple([z.number(), z.number(), z.number()]);
-const objectInput = z
+export const point = z.tuple([z.number(), z.number(), z.number()]);
+export const objectInput = z
   .string()
   .optional()
   .describe('Id or name of the object; leave out for the selected or only one');
 
-const oneItem = (ref?: string): Item => {
+export const oneItem = (ref?: string): Item => {
   const items = targets(ref ? [ref] : undefined);
   if (items.length > 1) throw new Error('Select one object, or say which one.');
   return items[0];
@@ -59,12 +60,19 @@ function chosen(): string {
   return part;
 }
 
+/** The state with a part chosen: a strong spot has a tool of its own. */
+export const picked = (part: Part) => ({
+  part: part.id,
+  tool: isSpot(part) ? ('strengthen' as const) : null,
+});
+
 export const isPrinted = (type: PartType) => type === 'part' || type === 'modifier';
 
-function freeName(item: Item, name: string): string {
+/** `numbered`: the first one has a number too. */
+export function freeName(item: Item, name: string, numbered = false): string {
   const taken = new Set(item.parts.map((p) => p.name));
-  if (!taken.has(name)) return name;
-  let n = 2;
+  if (!numbered && !taken.has(name)) return name;
+  let n = numbered ? 1 : 2;
   while (taken.has(`${name} ${n}`)) n++;
   return `${name} ${n}`;
 }
@@ -115,7 +123,7 @@ function ownSettings(input: Record<string, string | number | boolean>): Record<s
 const settled = (item: Item): Item => dropped(recentre(item));
 
 /** Puts the changed parts into their object. `solid`: what is printed changes its shape or place. */
-function keep(
+export function keep(
   label: string,
   item: Item,
   parts: Part[],
@@ -132,7 +140,7 @@ function keep(
 }
 
 /** The part after a change, and what else there is to know about it. */
-function report(item: Item, id: string) {
+export function report(item: Item, id: string) {
   const part = findPart(item, id);
   const note = part.type.startsWith('support_') && supportNote(item);
   return { object: item.name, part: describePart(item, part), ...(note ? { note } : {}) };
@@ -142,7 +150,7 @@ export const addPart = command({
   name: 'add_part',
   title: 'Add an area',
   description:
-    'Adds a simple body to an object that changes how it prints there: an area with other settings (“modifier”), a hole (“negative”), a place with or without supports, or more material. Examples: {"type": "modifier", "size_mm": [30, 30, 10], "center_mm": [128, 128, 5], "settings": {"sparse_infill_density": "80%"}} makes the lowest 10 mm there stronger; {"type": "negative", "shape": "cylinder", "size_mm": [5, 5, 40]} drills a hole through the middle. Positions are in mm on the plate; get_project tells where objects are. Without size and centre it gets a useful default. Returns the part with its id.',
+    'Adds a simple body to an object that changes how it prints there: an area with other settings (“modifier”), a hole (“negative”), a place with or without supports, or more material. Examples: {"type": "modifier", "size_mm": [30, 30, 10], "center_mm": [128, 128, 5], "settings": {"sparse_infill_density": "80%"}} fills the lowest 10 mm there more; {"type": "negative", "shape": "cylinder", "size_mm": [5, 5, 40]} drills a hole through the middle. Positions are in mm on the plate; get_project tells where objects are. Without size and centre it gets a useful default. Returns the part with its id. For a place that has to be stronger, strengthen is simpler.',
   input: z.object({
     object: objectInput,
     type: typeInput,
@@ -321,7 +329,11 @@ export const copyPart = command({
     const step = (size[0] + 2) * (room > size[0] ? 1 : -1);
     const copy = reframed(
       item,
-      { ...part, id: newId('t'), name: freeName(item, part.name.replace(/ \d+$/, '')) },
+      {
+        ...part,
+        id: newId('t'),
+        name: freeName(item, part.name.replace(/ \d+$/, ''), isSpot(part)),
+      },
       { center: [center[0] + step, center[1], center[2]] },
     );
     keep('Copy part', item, [...item.parts, copy], { solid: part.type === 'part' });

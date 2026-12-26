@@ -17,8 +17,10 @@ import {
 import { clearPaint, startPainting } from '../commands/paint.ts';
 import { mergeObjects, startPart } from '../commands/parts.ts';
 import { act } from '../commands/registry.ts';
+import { startStrengthening } from '../commands/strengthen.ts';
 import { filamentsIn } from '../project/filaments.ts';
 import { itemBox, sizeOf } from '../project/meshes.ts';
+import { spotsOf } from '../project/spots.ts';
 import { set, useApp } from '../project/store.ts';
 import type { Item, Vec3 } from '../project/types.ts';
 import { HELPERS } from '../viewer/model.ts';
@@ -27,6 +29,7 @@ import { CutBar } from './CutBar.tsx';
 import { OwnSettings, ownCount } from './OwnSettings.tsx';
 import { PaintBar } from './PaintBar.tsx';
 import { Filaments, PartBar, PartList } from './PartBar.tsx';
+import { SpotBar } from './SpotBar.tsx';
 
 const AXES = ['x', 'y', 'z'] as const;
 
@@ -170,10 +173,12 @@ export function ObjectTools() {
   const one = items.length === 1 ? items[0] : null;
   if (one && tool === 'paint') return <PaintBar item={one} />;
   if (one && cutting()) return <CutBar item={one} />;
+  if (one && tool === 'strengthen') return <SpotBar item={one} />;
   const part = one?.parts.find((p) => p.id === chosen);
   if (one && part) return <PartBar item={one} part={part} />;
   const { filaments, plates } = project;
   const size = one && sizeOf(itemBox(one)).map((v) => v.toFixed(v < 10 ? 1 : 0));
+  const spots = one ? spotsOf(one).length : 0;
   return (
     <div className="tools" role="toolbar" aria-label="Selected object">
       {one ? (
@@ -221,13 +226,18 @@ export function ObjectTools() {
           )}
         </Pop>
       )}
+      {one && (
+        <button type="button" onClick={() => act(startStrengthening({}))}>
+          {spots ? `${spots} strong ${spots > 1 ? 'spots' : 'spot'}` : 'Strengthen'}
+        </button>
+      )}
       <button type="button" onClick={() => act(duplicateObjects({}))}>
         Copy
       </button>
       <button type="button" onClick={() => act(deleteObjects({}))}>
         Delete
       </button>
-      <Pop side="bottom" label="…" title="More" wide>
+      <Pop side="bottom" className="go" label="…" title="More" wide>
         {(close) => (
           <>
             {one && (

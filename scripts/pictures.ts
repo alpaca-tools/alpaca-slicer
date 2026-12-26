@@ -273,6 +273,22 @@ async function stills() {
   await page.setViewportSize({ width: 1500, height: 1000 });
   await run('undo');
 
+  await page.mouse.click(750, 400);
+  await page.keyboard.press('s');
+  for (const [x, y] of [
+    [735, 530],
+    [842, 278],
+  ]) {
+    await page.mouse.click(x, y);
+    await page.waitForTimeout(200);
+  }
+  await page.mouse.move(1300, 300);
+  await page.waitForTimeout(500);
+  await shot('strong.webp', 390, 130);
+  await page.keyboard.press('Escape');
+  await run('undo');
+  await run('undo');
+
   await paint(run);
   await page.mouse.click(750, 400);
   await page.keyboard.press('c');

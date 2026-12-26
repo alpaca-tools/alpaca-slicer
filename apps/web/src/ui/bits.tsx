@@ -11,7 +11,8 @@ import {
 import { hex, ramp } from '../viewer/colors.ts';
 
 export const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
-const touch = matchMedia('(pointer: coarse)');
+/** A finger, not a mouse. */
+export const touch = matchMedia('(pointer: coarse)');
 
 export function Keys({ keys }: { keys: string }) {
   const names: Record<string, string> = {

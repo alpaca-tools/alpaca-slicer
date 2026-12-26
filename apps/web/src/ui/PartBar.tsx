@@ -1,13 +1,14 @@
 /** Takes the place of the toolbar while a part is selected: what it is, how large, and its own settings. */
 import type { PartType } from '@alpaca/formats';
 import { useMemo } from 'react';
-import { changePart, copyPart, deletePart, isPrinted } from '../commands/parts.ts';
+import { changePart, copyPart, deletePart, isPrinted, picked } from '../commands/parts.ts';
 import { act } from '../commands/registry.ts';
 import { assignFilament } from '../commands/settings.ts';
 import { slotOf } from '../project/filaments.ts';
 import { frameOf } from '../project/frame.ts';
 import { getMesh } from '../project/meshes.ts';
 import { SHAPES, type Shape, shapeOf } from '../project/shapes.ts';
+import { fillOf, isSpot } from '../project/spots.ts';
 import { set, useApp } from '../project/store.ts';
 import type { Item, Part, Vec3 } from '../project/types.ts';
 import { HELPERS } from '../viewer/model.ts';
@@ -72,7 +73,7 @@ export function PartList({ item, close }: { item: Item; close(): void }) {
           key={p.id}
           type="button"
           onClick={() => {
-            set({ selection: [item.id], part: p.id, tool: null });
+            set({ selection: [item.id], ...picked(p) });
             close();
           }}
         >
@@ -80,7 +81,11 @@ export function PartList({ item, close }: { item: Item; close(): void }) {
             <PartDot item={item} part={p} />
             {p.name}
           </span>
-          {p.type !== 'part' && <small>{KINDS.find((k) => k.id === p.type)!.label}</small>}
+          {p.type !== 'part' && (
+            <small>
+              {isSpot(p) ? `${fillOf(p)} % filled` : KINDS.find((k) => k.id === p.type)!.label}
+            </small>
+          )}
         </button>
       ))}
     </div>

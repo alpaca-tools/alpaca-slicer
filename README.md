@@ -39,9 +39,12 @@ works offline.
 
 <table>
   <tr>
-    <td width="33%"><img src="docs/heights.webp" alt="The alpaca with stripes from blue to red, blue where a surface slopes"><br>Thin layers where the shape needs them</td>
-    <td width="33%"><img src="docs/cut.webp" alt="A plane goes through the alpaca at 25.3 mm, and the half above it is see-through"><br>Cuts, with pegs to join the halves</td>
-    <td width="33%"><img src="docs/paint.webp" alt="A white alpaca with orange glasses and dark eyes, under a round brush"><br>Several colours, painted on</td>
+    <td width="50%"><img src="docs/strong.webp" alt="An alpaca with two hatched places, number 1 on its chest and number 2 on an ear"><br>Stronger where you click</td>
+    <td width="50%"><img src="docs/heights.webp" alt="The alpaca with stripes from blue to red, blue where a surface slopes"><br>Thin layers where the shape needs them</td>
+  </tr>
+  <tr>
+    <td><img src="docs/cut.webp" alt="A plane goes through the alpaca at 25.3 mm, and the half above it is see-through"><br>Cuts, with pegs to join the halves</td>
+    <td><img src="docs/paint.webp" alt="A white alpaca with orange glasses and dark eyes, under a round brush"><br>Several colours, painted on</td>
   </tr>
 </table>
 
@@ -49,6 +52,8 @@ works offline.
   and the settings of their designer.
 - Prints on Bambu Lab printers. The profiles are the ones OrcaSlicer comes with.
 - Moves, turns, scales and arranges models, lays them on a face, or finds the side that prints best.
+- Makes a spot stronger with a click, where a print would break or a screw goes in. It is filled there, and
+  nothing of it shows on the outside. Every spot can be moved and changed by itself.
 - Lets the layers follow the shape: thin where a surface slopes, thick where walls are upright. The model shows
   in colour how thick they get.
 - Paints models in several colours, or goes on in another one from a layer up. The time and the filament that
@@ -74,6 +79,7 @@ Everything you can click is also a command, and agents get the same ones. In a b
 alpaca.commands();
 await alpaca.run('add_shape', { shape: 'box', size_mm: [20, 20, 20] });
 await alpaca.run('change_settings', { settings: { wall_loops: 3 } });
+await alpaca.run('strengthen', { center_mm: [138, 128, 10], size_mm: 12 });
 await alpaca.run('set_filament', { number: 2, color: '#d22630' });
 await alpaca.run('paint_object', { filament: 2, facing: 'up' });
 await alpaca.run('slice');

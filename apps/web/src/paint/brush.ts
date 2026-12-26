@@ -8,13 +8,13 @@ import { besidesOf, cornersOf } from './surface.ts';
 export class Canvas {
   readonly mesh: Mesh;
   /** From the mesh to the plate. */
-  private m: Mat4;
+  readonly matrix: Mat4;
   /** Turns the normals outward again when the part is mirrored. */
   private flip: number;
 
   constructor(mesh: Mesh, matrix: Mat4) {
     this.mesh = mesh;
-    this.m = matrix;
+    this.matrix = matrix;
     const [a, b, c, , d, e, f, , g, h, i] = matrix;
     this.flip = a * (e * i - f * h) - d * (b * i - c * h) + g * (b * f - c * e) < 0 ? -1 : 1;
   }
@@ -26,7 +26,7 @@ export class Canvas {
   /** The corners of a facet on the plate. */
   triangle(facet: number): number[] {
     const { positions: p, indices } = this.mesh;
-    const { m } = this;
+    const { matrix: m } = this;
     const out = new Array<number>(9);
     for (let k = 0; k < 3; k++) {
       const v = indices[facet * 3 + k] * 3;
@@ -55,7 +55,7 @@ export class Canvas {
   /** How all facets lie, worked out once. */
   get relief(): Relief {
     if (this.known) return this.known;
-    const { m, facets } = this;
+    const { matrix: m, facets } = this;
     const { positions: p, indices } = this.mesh;
     const low = new Float32Array(facets);
     const high = new Float32Array(facets);

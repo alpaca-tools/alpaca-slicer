@@ -13,6 +13,7 @@ import {
 } from '../src/commands/parts.ts';
 import { changeSettings, findSettings, resetSettings } from '../src/commands/settings.ts';
 import { describeItem } from '../src/commands/shared.ts';
+import { strengthen } from '../src/commands/strengthen.ts';
 import type { Schema } from '../src/engine/types.ts';
 import { frameOf } from '../src/project/frame.ts';
 import {
@@ -24,6 +25,7 @@ import {
   partOnPlate,
 } from '../src/project/meshes.ts';
 import { SHAPES, shapeMesh, shapeOf } from '../src/project/shapes.ts';
+import { halfway, isFull, isSpot, middleBelow, spotAt } from '../src/project/spots.ts';
 import { app, emptyProject, set, step } from '../src/project/store.ts';
 import type { Item, Part } from '../src/project/types.ts';
 import { Catalog } from '../src/settings/catalog.ts';
@@ -343,6 +345,117 @@ describe.skipIf(!existsSync(join(pub, 'engine/schema.json')))('parts', () => {
       expect(await own('layer_height')).toBe('objects');
       expect(await own('skirt_loops')).toBe('none');
       expect(await own('nozzle_temperature')).toBe('none');
+    });
+  });
+
+  describe('strong spots', () => {
+    const names = () => now().parts.map((p) => p.name);
+
+    it('are balls that are filled, and have a number each', async () => {
+      const { part: first } = await strengthen({ center_mm: [115, 100, 6] });
+      expect(first).toMatchObject({
+        name: 'Strong spot 1',
+        type: 'modifier',
+        shape: 'sphere',
+        size_mm: [10, 10, 10],
+        center_mm: [115, 100, 6],
+        settings: { sparse_infill_density: '100%' },
+      });
+      expect(app()).toMatchObject({ tool: 'strengthen', selection: ['body'], part: first.id });
+      await strengthen({ center_mm: [85, 100, 6], size_mm: 14, infill_percent: 50 });
+      // One like the last, and the number of the one that is gone.
+      await deletePart({ part: 'Strong spot 1' });
+      const { part: next } = await strengthen({ center_mm: [100, 90, 6] });
+      expect(next).toMatchObject({
+        size_mm: [14, 14, 14],
+        settings: { sparse_infill_density: '50%' },
+      });
+      expect(names()).toEqual(['body1', 'Strong spot 2', 'Strong spot 1']);
+      expect(step(true)).toBe('Strengthen a spot');
+      expect(names()).toEqual(['body1', 'Strong spot 2']);
+    });
+
+    it('are changed one by one', async () => {
+      await strengthen({ center_mm: [115, 100, 6] });
+      await strengthen({ center_mm: [85, 100, 6] });
+      const other = last();
+      const { part: made } = await strengthen({ spot: 'Strong spot 1', size_mm: 20 });
+      expect(made).toMatchObject({ size_mm: [20, 20, 20], center_mm: [115, 100, 6] });
+      await strengthen({ spot: made.id, center_mm: [110, 100, 6], infill_percent: 60 });
+      expect(describeItem(now()).parts![1]).toMatchObject({
+        name: 'Strong spot 1',
+        size_mm: [20, 20, 20],
+        center_mm: [110, 100, 6],
+        settings: { sparse_infill_density: '60%' },
+      });
+      expect(last()).toBe(other);
+      await copyPart({});
+      expect(last().name).toBe('Strong spot 3');
+    });
+
+    it('have to touch the object', async () => {
+      await expect(strengthen({})).rejects.toThrow('center_mm');
+      const beside = strengthen({ center_mm: [135, 100, 6], size_mm: 10 });
+      await expect(beside).rejects.toThrow('20 mm away from [135, 100, 6]');
+      await expect(beside).rejects.toThrow('from [85, 90, 0] to [115, 110, 12]');
+      await strengthen({ center_mm: [119, 100, 6], size_mm: 10 });
+      await expect(strengthen({ spot: 'body1' })).rejects.toThrow('no strong spot');
+    });
+
+    it('are no other areas', async () => {
+      const like = async (settings: Record<string, number>) => {
+        await addPart({ type: 'modifier', settings });
+        return isSpot(last());
+      };
+      expect(await like({ sparse_infill_density: 80 })).toBe(true);
+      expect(await like({ sparse_infill_density: 5 })).toBe(false);
+      expect(await like({ sparse_infill_density: 80, wall_loops: 4 })).toBe(false);
+      expect(await like({})).toBe(false);
+    });
+
+    it('lie a little below the surface, but in the middle of what is thin', () => {
+      const side = (size: number) => middleBelow(now(), [115, 100, 6], [1, 0, 0], size);
+      near(side(8), [113, 100, 6]);
+      near(middleBelow(now(), [100, 100, 12], [0, 0, 1], 40), [100, 100, 6]);
+      start(item('body', { scale: [0.1, 1, 1] }));
+      near(middleBelow(now(), [101.5, 100, 6], [1, 0, 0], 12), [100, 100, 6]);
+    });
+
+    it('are found where they show', async () => {
+      await strengthen({ center_mm: [100, 100, 12], size_mm: 12 });
+      await strengthen({ center_mm: [108, 100, 12], size_mm: 12 });
+      const at = (x: number) => spotAt(now(), [x, 100, 12])?.name;
+      expect([93, 95, 103, 105, 113, 115].map(at)).toEqual([
+        undefined,
+        'Strong spot 1',
+        'Strong spot 1',
+        'Strong spot 2',
+        'Strong spot 2',
+        undefined,
+      ]);
+    });
+
+    it('know where there is nothing to fill', () => {
+      const config = {
+        nozzle_diameter: ['0.4'],
+        layer_height: '0.2',
+        wall_loops: '2',
+        top_shell_layers: '5',
+        top_shell_thickness: '1',
+        bottom_shell_layers: '3',
+        bottom_shell_thickness: '0',
+        sparse_infill_density: '15%',
+      };
+      // Two walls on either side, and closed layers above and below.
+      expect(isFull(1.6, [1, 0, 0], config)).toBe(true);
+      expect(isFull(3, [0, 1, 0], config)).toBe(false);
+      expect(isFull(1.5, [0, 0, 1], config)).toBe(true);
+      expect(isFull(3, [0, 0, -1], config)).toBe(false);
+      expect(isFull(30, [0, 0, 1], { ...config, sparse_infill_density: '100%' })).toBe(true);
+    });
+
+    it('can be filled halfway', () => {
+      expect([0, 10, 15, 25, 60, 100].map(halfway)).toEqual([40, 45, 50, 55, 75, 100]);
     });
   });
 

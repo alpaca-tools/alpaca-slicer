@@ -1,4 +1,4 @@
-import { IDENTITY, parseGcode } from '@alpaca/formats';
+import { FEATURES, IDENTITY, parseGcode } from '@alpaca/formats';
 import { layersOf } from '@alpaca/live';
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -11,8 +11,10 @@ import {
 import { type EngineModule, tool } from '../src/engine/core.ts';
 import { jobFor } from '../src/engine/job.ts';
 import { endsOf, endsOn } from '../src/engine/layers.ts';
+import { placedAt } from '../src/project/frame.ts';
 import { addMesh, getMesh, partOnPlate } from '../src/project/meshes.ts';
 import { shapeMesh } from '../src/project/shapes.ts';
+import { filled } from '../src/project/spots.ts';
 import { emptyProject } from '../src/project/store.ts';
 import type { Item, Project } from '../src/project/types.ts';
 
@@ -90,6 +92,73 @@ describe.skipIf(!hasEngine())('the engine', () => {
       expect(box.max[i]).toBeLessThan(max[i] + 0.1);
       expect(box.max[i]).toBeGreaterThan(max[i] - 1);
     }
+  });
+
+  it('fills a strong spot and leaves the outer wall in one piece', async () => {
+    const { schema, catalog } = loadCatalog();
+    const box: Item = {
+      id: 'a',
+      name: 'Box',
+      plate: 'p1',
+      parts: [
+        {
+          id: 'b',
+          name: 'Box',
+          type: 'part',
+          mesh: addMesh(shapeMesh('box', [30, 30, 12])),
+          matrix: IDENTITY,
+          settings: {},
+          paint: {},
+        },
+      ],
+      position: [128, 128, 6],
+      rotation: [0, 0, 0, 1],
+      scale: [1, 1, 1],
+      settings: {},
+      printable: true,
+    };
+    // On the right side of the box, and through its wall.
+    const middle = [139, 128, 6];
+    box.parts.push({
+      ...box.parts[0],
+      id: 'c',
+      name: 'Strong spot 1',
+      type: 'modifier',
+      mesh: addMesh(shapeMesh('sphere', [12, 12, 12])),
+      matrix: placedAt(box, [139, 128, 6]),
+      settings: filled(100),
+    });
+    const project: Project = {
+      ...emptyProject(),
+      ...defaultSetup(schema, catalog),
+      items: [box],
+    };
+    const { gcode } = await runSlice(engine, jobFor(project, 'p1', schema, catalog));
+    const path = parseGcode(gcode!);
+    const half = path.layerZ.findIndex((z) => z > 6);
+    const [first, end] = [path.layerStart[half], path.layerStart[half + 1]];
+    let pieces = 0;
+    // Lines through a square of 6 mm in the spot, and through one as large on the other side.
+    let [spot, rest] = [0, 0];
+    for (let i = first; i < end; i++) {
+      const kind = FEATURES[path.feature[i]];
+      if (kind === 'Outer wall' && FEATURES[path.feature[i - 1]] !== kind) pieces++;
+      if (kind === 'Travel') continue;
+      const at = (k: number) => [path.positions[k * 3], path.positions[k * 3 + 1]];
+      const [[x, y], [u, v]] = [at(i - 1), at(i)];
+      const length = Math.hypot(u - x, v - y);
+      const steps = Math.ceil(length / 0.1);
+      for (let k = 0.5; k < steps; k++) {
+        const [px, py] = [x + ((u - x) * k) / steps, y + ((v - y) * k) / steps];
+        if (Math.abs(py - middle[1]) > 3) continue;
+        const area = (length / steps) * path.width[i];
+        if (Math.abs(px - middle[0]) < 3) spot += area;
+        if (Math.abs(px - (256 - middle[0])) < 3) rest += area;
+      }
+    }
+    expect(pieces).toBe(1);
+    expect(spot / 36).toBeGreaterThan(0.95);
+    expect(rest / 36).toBeLessThan(0.3);
   });
 
   describe('with layers that follow the shape', () => {

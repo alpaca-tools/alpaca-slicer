@@ -1,11 +1,12 @@
 /** Objects as three.js draws them; shared by the main view and the pictures for the printer. */
-import type { PaintLayer, PartType } from '@alpaca/formats';
+import type { Mat4, PaintLayer, PartType } from '@alpaca/formats';
 import * as THREE from 'three';
 import { endsOn } from '../engine/layers.ts';
 import type { Schema } from '../engine/types.ts';
 import { eventsOn, heeded } from '../project/events.ts';
 import { slotOf } from '../project/filaments.ts';
 import { getMesh, partOnPlate } from '../project/meshes.ts';
+import { SHAPES, type Shape } from '../project/shapes.ts';
 import type { Item, Part, Project } from '../project/types.ts';
 import type { Catalog } from '../settings/catalog.ts';
 import { configOf } from '../settings/edit.ts';
@@ -227,6 +228,80 @@ const overhangStep = (degrees: number): Step => ({
     if (-faces.z > least && vPlace.z > 0.1) diffuseColor.rgb = overhang;`,
 });
 
+/** A body that is marked where it meets the surface of an object. */
+export interface Mark {
+  shape: Shape;
+  /** From the plate into the body, which reaches from −1 to 1 there. */
+  into: Mat4;
+  /** Stripes from one side to the other. */
+  stripes: number;
+  /** How much it stands out, from 0 to 1. */
+  weight: number;
+}
+
+/** So many marks can be on one object. */
+const MARKS_AT_MOST = 32;
+interface Marked {
+  into: { value: THREE.Matrix4[] };
+  /** The shape, the stripes and the weight of each. */
+  looks: { value: THREE.Vector3[] };
+  count: { value: number };
+}
+const marked = new Map<string, Marked>();
+
+/** Marks bodies on the surface of an object. Later ones for the same object show without any more ado. */
+export function markOn(id: string, marks: Mark[]): string {
+  let m = marked.get(id);
+  if (!m) {
+    m = { into: { value: [] }, looks: { value: [] }, count: { value: 0 } };
+    for (let i = 0; i < MARKS_AT_MOST; i++) {
+      m.into.value.push(new THREE.Matrix4());
+      m.looks.value.push(new THREE.Vector3());
+    }
+    marked.set(id, m);
+  }
+  const shown = marks.slice(-MARKS_AT_MOST);
+  shown.forEach(({ shape, into, stripes, weight }, i) => {
+    m.into.value[i].fromArray(into);
+    m.looks.value[i].set(SHAPES.indexOf(shape), stripes, weight);
+  });
+  m.count.value = shown.length;
+  return id;
+}
+
+/** Hatched like a cut in a technical drawing, since it is about what is inside. */
+const markStep = ({ into, looks, count }: Marked): Step => ({
+  name: 'marks',
+  uniforms: { markInto: into, markLooks: looks, markCount: count },
+  head: `
+    uniform mat4 markInto[${MARKS_AT_MOST}];
+    uniform vec3 markLooks[${MARKS_AT_MOST}];
+    uniform int markCount;`,
+  color: `
+    float lightness = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
+    vec3 markInk = lightness > 0.36 ? vec3(0.023, 0.018, 0.054) : vec3(1.0);
+    float inked = 0.0;
+    for (int i = 0; i < ${MARKS_AT_MOST}; i++) {
+      if (i >= markCount) break;
+      vec3 q = (markInto[i] * vec4(vPlace, 1.0)).xyz;
+      vec3 look = markLooks[i];
+      float round = length(q.xy);
+      float far = look.x < 0.5 ? max(max(abs(q.x), abs(q.y)), abs(q.z))
+        : look.x < 1.5 ? max(round, abs(q.z))
+        : look.x < 2.5 ? length(q)
+        : max(round * 2.0 / max(1.0 - q.z, 0.001), abs(q.z));
+      float pixel = max(fwidth(far), 0.0001);
+      float within = 1.0 - smoothstep(1.0 - pixel, 1.0, far);
+      float edge = 1.0 - smoothstep(pixel, pixel * 2.2, abs(1.0 - pixel * 1.5 - far));
+      float across = dot(q, vec3(0.5774)) * look.y * 0.5;
+      float soft = max(fwidth(across) * 1.5, 0.0001);
+      float stripe = smoothstep(0.5 - soft, 0.5 + soft, abs(fract(across) * 2.0 - 1.0));
+      float hatch = mix(stripe, 0.5, clamp(soft * 1.5 - 0.3, 0.0, 1.0));
+      inked = max(inked, max(within * (0.14 + 0.36 * hatch), edge * within * 0.95) * look.z);
+    }
+    diffuseColor.rgb = mix(diffuseColor.rgb, markInk, inked);`,
+});
+
 /** What a surface looks like. */
 export interface Style {
   /** May have bands, a tint or the angle of overhangs (see above) after it. */
@@ -241,18 +316,22 @@ export interface Style {
   layers?: [first: number, others: number];
   /** Just opened, and shown only as far as it has grown. */
   growing?: boolean;
+  /** What `markOn` said: there are marks on it. */
+  marks?: string;
 }
 
 const materials = new Map<string, THREE.MeshStandardMaterial>();
 export function materialFor(style: Style) {
-  const { color, type, look: state, level = 0, half, layers, growing } = style;
-  const key = [type === 'part' ? color : type, state, level, half, layers, growing].join('|');
+  const { color, type, look: state, level = 0, half, layers, growing, marks = '' } = style;
+  const plain = [type === 'part' ? color : type, state, level, half, layers, growing];
+  const key = [...plain, marks].join('|');
   let m = materials.get(key);
   if (m) return m;
   const helper = type !== 'part';
   const [base, ...bands] = color.replace(/[~^].*/, '').split('|');
   const steep = /~(.+)/.exec(color);
   const tint = tints.get(/\^(.+)/.exec(color)?.[1] ?? '');
+  const marking = marked.get(marks);
   m = new THREE.MeshStandardMaterial({
     color: helper ? new THREE.Color(HELPERS[type]) : visible(base),
     flatShading: true,
@@ -281,7 +360,12 @@ export function materialFor(style: Style) {
         ? [overhangStep(Number(steep[1]))]
         : bandStep(bands);
     const lines = layers ? [layerStep(...layers)] : [];
-    addSteps(m, [...colors, ...lines, ...(growing ? [growthStep] : [])]);
+    addSteps(m, [
+      ...colors,
+      ...(marking ? [markStep(marking)] : []),
+      ...lines,
+      ...(growing ? [growthStep] : []),
+    ]);
   }
   if (state === 'outside') {
     m.emissive.set('#d3202a');

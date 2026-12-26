@@ -9,7 +9,7 @@ import type { ConnectorType, Place, Plane } from './section.ts';
 import type { Item, Plate, Project } from './types.ts';
 
 export type Mode = 'prepare' | 'preview';
-export type Tool = 'move' | 'rotate' | 'scale' | 'face' | 'paint' | 'cut' | null;
+export type Tool = 'move' | 'rotate' | 'scale' | 'face' | 'paint' | 'cut' | 'strengthen' | null;
 export type ColorBy = 'feature' | 'filament' | 'speed' | 'height' | 'width' | 'time';
 
 export interface PlateResult {

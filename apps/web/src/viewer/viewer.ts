@@ -4,7 +4,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import { cutFace, cutRange, cutting, moveCut, placeConnectors, turnCut } from '../commands/cut.ts';
 import { layFlat, movePrimeTower, placeObject, selectObjects } from '../commands/objects.ts';
-import { placePart } from '../commands/parts.ts';
+import { picked, placePart } from '../commands/parts.ts';
 import { act } from '../commands/registry.ts';
 import { limitsFor } from '../engine/heights.ts';
 import { endsOf } from '../engine/layers.ts';
@@ -14,6 +14,7 @@ import { type Bed, bedOf, isOutside } from '../project/import.ts';
 import { getMesh, itemBox, matrixOf, rotationBetween } from '../project/meshes.ts';
 import { type Place, partAt } from '../project/section.ts';
 import { shapeOf } from '../project/shapes.ts';
+import { isSpot } from '../project/spots.ts';
 import { app, itemsOn, notify, type State, set, settle, useApp } from '../project/store.ts';
 import type { Item, Part, Quat, Vec3 } from '../project/types.ts';
 import { configOf } from '../settings/edit.ts';
@@ -30,12 +31,14 @@ import {
   GROWN,
   inksOf,
   type Look,
+  markOn,
   materialFor,
   tintBy,
 } from './model.ts';
-import { Painter } from './painter.ts';
+import { type Hit, Painter } from './painter.ts';
 import { PartView } from './part.ts';
 import { type Body, Shade } from './shade.ts';
+import { marksOf, Spotter } from './spots.ts';
 import { ToolpathView } from './toolpath.ts';
 import { TowerView } from './tower.ts';
 
@@ -111,6 +114,7 @@ export class Viewer {
   );
   private painter = new Painter(this);
   private stroking = false;
+  private spotter: Spotter;
   private grips: Grips;
   private cutter: CutView;
   private ray = new THREE.Raycaster();
@@ -203,6 +207,7 @@ export class Viewer {
       },
     });
     this.scene.add(this.cutter.object);
+    this.spotter = new Spotter(canvas, this);
 
     const on = <K extends keyof HTMLElementEventMap>(
       type: K,
@@ -219,7 +224,8 @@ export class Viewer {
     on('pointerleave', () => this.leave());
     on('dblclick', (e) => {
       const { tool } = app();
-      if (tool !== 'paint' && tool !== 'cut' && !this.enter(e)) this.lookAt();
+      const busy = tool === 'paint' || tool === 'cut' || tool === 'strengthen';
+      if (!busy && !this.enter(e)) this.lookAt();
     });
     const resize = new ResizeObserver(() => this.resize());
     resize.observe(canvas);
@@ -252,6 +258,7 @@ export class Viewer {
     this.turn.dispose();
     this.grips.dispose();
     this.cutter.dispose();
+    this.spotter.dispose();
     this.controls.dispose();
     this.paths.dispose();
     this.tower.dispose();
@@ -286,6 +293,7 @@ export class Viewer {
     const { clientWidth, clientHeight } = this.canvas;
     this.grips.place(this.camera, clientWidth, clientHeight);
     this.cutter.follow(this.camera, clientWidth, clientHeight);
+    this.spotter.follow(this.camera, clientWidth, clientHeight);
   }
 
   /** A print that was just opened grows out of the plate. */
@@ -388,6 +396,7 @@ export class Viewer {
     )
       this.syncModels(s);
     this.syncCut(s, before);
+    this.spotter.sync(s);
     this.syncPaths(s, before);
     if (
       !before ||
@@ -431,7 +440,8 @@ export class Viewer {
         ? BARE + tintBy(item.id, endsOf(item, s.project, schema, catalog), [thin, thick])
         : '';
     // Whoever paints, or looks for a side to lay flat, means the surface of the print.
-    const surface = s.tool === 'paint' || s.tool === 'face';
+    const strengthening = s.tool === 'strengthen';
+    const surface = s.tool === 'paint' || s.tool === 'face' || strengthening;
     const gone = new Set(this.shown.keys());
     for (const item of itemsOn(s.project, s.plate)) {
       gone.delete(item.id);
@@ -443,6 +453,9 @@ export class Viewer {
             ? 'outside'
             : '';
       const inside = s.selection.includes(item.id) ? (s.part ?? 'all') : '';
+      // Strong spots are hatched where they meet the surface, not shown as bodies.
+      const spots = inside || strengthening ? marksOf(item, s.part) : [];
+      const marks = strengthening || spots.length ? markOn(item.id, spots) : '';
       const tint = tintOf(item);
       const layers = this.layersOf(item);
       const key = [
@@ -453,6 +466,7 @@ export class Viewer {
         bare,
         tint,
         surface,
+        marks,
         inside,
         layers,
         growing,
@@ -478,6 +492,7 @@ export class Viewer {
         }
         const coat = this.painter.coatOf(part, layer);
         const solid = part.type === 'part';
+        const spot = !solid && isSpot(part);
         const shine = inside && (part.id === inside ? 'chosen' : 'seen');
         const color = tint || bare || colorOf(s.project, item, part) + bands;
         view.show(part, {
@@ -488,8 +503,9 @@ export class Viewer {
           rank,
           layers,
           growing,
+          marks: solid ? marks : '',
         });
-        view.object.visible = solid || !surface;
+        view.object.visible = solid || (!surface && (!spot || part.id === inside));
       }
       for (const id of left) {
         parts.get(id)!.dispose();
@@ -563,18 +579,19 @@ export class Viewer {
         ? s.project.items.filter((i) => s.selection.includes(i.id) && i.plate === s.plate)
         : [];
     const painting = s.mode === 'prepare' && s.tool === 'paint';
+    const strengthening = s.mode === 'prepare' && s.tool === 'strengthen';
     const cut = !!cutting(s);
     this.canvas.style.cursor = painting ? 'crosshair' : '';
     // With paint on the left button, the right one turns.
     this.controls.mouseButtons.RIGHT = painting ? THREE.MOUSE.ROTATE : THREE.MOUSE.PAN;
     this.controls.touches.TWO = painting ? THREE.TOUCH.DOLLY_ROTATE : THREE.TOUCH.DOLLY_PAN;
     if (!painting) this.endStroke();
-    this.brackets.visible = items.length > 0 && !painting && !cut;
+    this.brackets.visible = items.length > 0 && !painting && !cut && !strengthening;
     this.turn.setSpace(cut ? 'local' : 'world');
     this.turn.showZ = !cut;
     const [x, y, z] = cut ? [this.ink, this.ink, this.ink] : RINGS;
     this.turn.setColors(x, y, z, HELD);
-    const chosen = painting ? null : this.chosen(s);
+    const chosen = painting || strengthening ? null : this.chosen(s);
     const frame = chosen && frameOf(chosen.item, chosen.part);
     if (chosen) this.showFrame(s.tool === 'rotate' ? null : frame, chosen.part);
     else {
@@ -793,21 +810,19 @@ export class Viewer {
     return this.ray.intersectObject(this.models, true);
   }
 
-  /** The object under the pointer, with the point and the direction its surface faces there. */
-  hit(e: { clientX: number; clientY: number }) {
-    const hit = this.hits(e)[0];
-    if (!hit?.face) return null;
-    const normal = hit.face.normal
-      .clone()
-      .applyNormalMatrix(new THREE.Matrix3().getNormalMatrix(hit.object.matrixWorld));
-    return {
+  /** The parts under the pointer, the nearest first: which point, and where its surface faces there. */
+  hitsAt = (e: { clientX: number; clientY: number }): Hit[] =>
+    this.hits(e).map((hit) => ({
       item: hit.object.parent!.userData.id as string,
       part: hit.object.userData.part as string,
       point: hit.point,
-      normal,
+      normal: hit
+        .face!.normal.clone()
+        .applyNormalMatrix(new THREE.Matrix3().getNormalMatrix(hit.object.matrixWorld)),
       facet: hit.faceIndex ?? 0,
-    };
-  }
+    }));
+
+  hit = (e: { clientX: number; clientY: number }): Hit | null => this.hitsAt(e)[0] ?? null;
 
   /** The first finger, as long as it moves or paints something. */
   private finger: PointerEvent | null = null;
@@ -837,6 +852,12 @@ export class Viewer {
       this.controls.enabled = false;
       this.canvas.setPointerCapture(e.pointerId);
       return this.invalidate();
+    }
+    if (s.tool === 'strengthen') {
+      if (!e.isPrimary || !this.spotter.down(e)) return;
+      this.controls.enabled = false;
+      this.canvas.setPointerCapture(e.pointerId);
+      return;
     }
     if (cutting(s)) {
       const on = this.onCut(e);
@@ -903,6 +924,7 @@ export class Viewer {
       return this.invalidate();
     }
     if (cutting(s)) return this.overCut(e);
+    if (s.tool === 'strengthen' && s.mode === 'prepare') return this.spotter.move(e);
     if (s.tool === 'face' && s.mode === 'prepare') {
       const hit = this.hit(e);
       this.spot.visible = !!hit;
@@ -948,6 +970,7 @@ export class Viewer {
   private leave() {
     if (!this.stroking) this.painter.cancel();
     this.cutter.hint(null);
+    this.spotter.hint(null);
     this.invalidate();
   }
 
@@ -965,6 +988,10 @@ export class Viewer {
     if (this.stroking) return this.endStroke(e);
     if (app().tool === 'paint' && app().mode === 'prepare') return;
     if (this.pressed) return this.leaveCut(e);
+    if (app().tool === 'strengthen' && app().mode === 'prepare') {
+      this.controls.enabled = true;
+      return this.spotter.up(e);
+    }
     const { drag, press } = this;
     if (this.towerDrag) {
       const { by } = this.towerDrag;
@@ -1023,7 +1050,8 @@ export class Viewer {
     // Whoever is among the parts of an object already goes from one to the next.
     const next = first.type !== 'part' || !known ? first : (area ?? (s.part ? first : null));
     const alone = next?.type === 'part' && (!s.part || solids(item) < 2);
-    set({ part: alone ? null : (next?.id ?? null) });
+    if (next && !alone) set(picked(next));
+    else set({ part: null });
   }
 
   /** A double click on an object made of several parts selects the one that was hit. */
@@ -1271,6 +1299,7 @@ export class Viewer {
 
   private cancelDrag() {
     if (this.stroking) this.endStroke();
+    if (this.spotter.cancel()) this.controls.enabled = true;
     if (this.pressed) {
       this.pressed = null;
       this.controls.enabled = true;

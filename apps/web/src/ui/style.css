@@ -189,6 +189,41 @@ main.over::after {
   background: var(--thread);
 }
 
+/* The number on a strong spot. */
+.grip.spot::before {
+  content: attr(data-label);
+  display: grid;
+  place-content: center;
+  width: 26px;
+  height: 26px;
+  border-color: var(--ink);
+  font-weight: 750;
+  font-size: 15px;
+  line-height: 1;
+  color: var(--ink);
+  background: var(--sheet);
+  box-shadow: 0 0 0 1px var(--back);
+}
+
+.grip.spot:is(:hover, :active, :focus-visible, [aria-pressed="true"])::before {
+  scale: 1.15;
+}
+
+.grip.spot[aria-pressed="true"] {
+  z-index: 1;
+}
+
+.grip.spot[aria-pressed="true"]::before {
+  color: var(--on-button);
+  background: var(--button);
+}
+
+.grip.spot:focus-visible::before {
+  box-shadow:
+    0 0 0 3px var(--back),
+    0 0 0 5px var(--ink);
+}
+
 /* ---- top ---- */
 
 .top {
@@ -296,6 +331,39 @@ kbd {
 .tools > button:hover,
 .tools > button[aria-expanded="true"] {
   background: var(--well);
+}
+
+.spotting {
+  grid-column: 2;
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+}
+
+.spotting > .tools {
+  grid-column: auto;
+}
+
+.spotting > p {
+  color: var(--soft);
+  text-shadow: 0 0 8px var(--back);
+  pointer-events: none;
+}
+
+.tools > .size {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 6px 0 12px;
+  font-weight: 650;
+}
+
+.size > input {
+  width: 150px;
+}
+
+.size > output {
+  min-width: 52px;
 }
 
 .plates {
@@ -1627,6 +1695,23 @@ dd {
     padding: 6px 8px;
     font-size: 14.5px;
   }
+  .spotting {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+  .spotting > .tools {
+    grid-row: auto;
+    flex-wrap: wrap;
+    justify-content: center;
+    max-width: 330px;
+  }
+  .tools > .size {
+    flex: 1 0 100%;
+    padding: 8px 12px 6px;
+  }
+  .size > input {
+    flex: 1;
+  }
   .palette > input {
     font-size: 16.5px;
   }
@@ -1653,7 +1738,8 @@ dd {
   .primary {
     padding-inline: 17px;
   }
-  .here {
+  .here,
+  .spotting > p {
     padding: 3px 8px;
     border-radius: 10px;
     background: color-mix(in srgb, var(--back) 78%, transparent);

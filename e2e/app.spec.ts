@@ -170,6 +170,58 @@ test('gives an object, and an area in it, settings of their own', async ({ page 
   expect((await run(page, 'slice')).filament_g).toBeCloseTo(dense.filament_g, 1);
 });
 
+test('makes a spot stronger with a click', async ({ page }) => {
+  await start(page);
+  await open(page, cube());
+  const plain = await run(page, 'slice');
+  await still(page);
+  await page.mouse.click(700, 380);
+  await page.getByRole('button', { name: 'Strengthen' }).click();
+  const bar = page.getByRole('toolbar', { name: 'Strengthen' });
+  await expect(bar.getByText('Click where it has to be stronger.')).toBeVisible();
+
+  const spots = async () =>
+    (await run(page, 'get_project')).plates[0].objects[0].parts.slice(1) as Array<{
+      name: string;
+      size_mm: number[];
+      center_mm: number[];
+      settings: Record<string, string>;
+    }>;
+  await page.mouse.click(640, 375);
+  await expect(bar.getByText('9 mm')).toBeVisible();
+  await page.mouse.click(740, 360);
+  await expect(page.getByRole('button', { name: 'Strong spot 2' })).toBeVisible();
+  const before = await spots();
+  expect(before.map((s) => s.name)).toEqual(['Strong spot 1', 'Strong spot 2']);
+  for (const { size_mm, settings } of before) {
+    expect(size_mm).toEqual([9, 9, 9]);
+    expect(settings).toEqual({ sparse_infill_density: '100%' });
+  }
+
+  // Each one is changed by itself.
+  await page.getByRole('button', { name: 'Strong spot 1' }).click();
+  await bar.getByRole('slider', { name: 'Size' }).fill('70');
+  await bar.getByText('50 %').click();
+  await expect.poll(async () => (await spots())[0].settings.sparse_infill_density).toBe('50%');
+  expect((await spots())[0].size_mm[0]).toBeGreaterThan(12);
+  expect((await spots())[1]).toEqual(before[1]);
+
+  const number = (await page.getByRole('button', { name: 'Strong spot 2' }).boundingBox())!;
+  const [x, y] = [number.x + number.width / 2, number.y + number.height / 2];
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 5, y + 30, { steps: 5 });
+  await page.mouse.up();
+  await expect
+    .poll(async () => (await spots())[1].center_mm[2])
+    .toBeLessThan(before[1].center_mm[2] - 1);
+
+  await bar.getByRole('button', { name: 'Done' }).click();
+  await expect(page.getByRole('button', { name: '2 strong spots' })).toBeVisible();
+  const strong = await run(page, 'slice');
+  expect(strong.filament_g).toBeGreaterThan(plain.filament_g * 1.03);
+});
+
 test('cuts an object in two with the mouse', async ({ page }) => {
   await start(page);
   await open(page, cube());

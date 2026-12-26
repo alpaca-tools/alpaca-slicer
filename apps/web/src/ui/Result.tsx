@@ -17,7 +17,7 @@ import { shortFilament, useSetup } from './use.ts';
 
 const MIXED = /nozzle temperatures are incompatible/i;
 
-const grams = (g: number) => (g < 10 ? g.toFixed(1) : Math.round(g).toString());
+const grams = (g: number) => (g < 9.95 ? g.toFixed(1) : Math.round(g).toString());
 
 const changesIn = (n: number) => (n === 1 ? 'one filament change' : `${n} filament changes`);
 

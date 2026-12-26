@@ -74,8 +74,15 @@ export function shapeMesh(shape: Shape, [w, d, h]: Vec3): Mesh {
   return { positions: new Float32Array(positions), indices: new Uint32Array(indices) };
 }
 
+const known = new WeakMap<Mesh, Shape | null>();
+
 /** Which of the simple bodies a mesh is, if it is one of them. */
-export function shapeOf({ positions: p, indices }: Mesh): Shape | null {
+export function shapeOf(mesh: Mesh): Shape | null {
+  if (!known.has(mesh)) known.set(mesh, recognise(mesh));
+  return known.get(mesh) ?? null;
+}
+
+function recognise({ positions: p, indices }: Mesh): Shape | null {
   const count = p.length / 3;
   if (count > 20_000) return null;
   const { min, max } = boxOf({ positions: p, indices });
