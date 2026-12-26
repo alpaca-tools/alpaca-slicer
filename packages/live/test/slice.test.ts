@@ -1,3 +1,4 @@
+import { FEATURES } from '@alpaca/formats';
 import { describe, expect, it } from 'vitest';
 import type { Values } from '../src/index.ts';
 import { box, cylinder, linesOf, moved, trial, volumeOf } from './helpers.ts';
@@ -79,6 +80,29 @@ describe('a printed box', () => {
       }
     expect(least).toBeCloseTo(40.25, 1);
     expect(most).toBeCloseTo(109.75, 1);
+  });
+});
+
+describe('round outlines', () => {
+  const { objectOf, all } = trial();
+  /** How far the outer wall of a cylinder is from a circle, at most. */
+  const off = (radius: number) => {
+    const [piece] = all({}, objectOf([{ mesh: cylinder(radius, 2, 720) }]));
+    const { positions: p, feature, layerStart } = piece.path;
+    let most = 0;
+    for (let i = layerStart[4] + 1; i < layerStart[5]; i++) {
+      if (FEATURES[feature[i]] !== 'Outer wall') continue;
+      const [x, y] = [0, 1].map((k) => (p[i * 3 + k] + p[i * 3 - 3 + k]) / 2);
+      most = Math.max(most, radius - 0.21 - Math.hypot(x, y));
+    }
+    return most;
+  };
+
+  it('are made of few lines, but of more in a small object', () => {
+    expect(off(30)).toBeGreaterThan(0.015);
+    expect(off(30)).toBeLessThan(0.026);
+    expect(off(8)).toBeGreaterThan(0.005);
+    expect(off(8)).toBeLessThan(0.0135);
   });
 });
 

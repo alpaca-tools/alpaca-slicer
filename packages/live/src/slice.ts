@@ -131,8 +131,12 @@ interface Print {
 const HERE = [[0, 0]] as const;
 const NO_STROKES: Stroke[] = [];
 
-/** Outlines may be off by this much, which can't be seen and saves a third of the time. */
+/**
+ * Outlines may be off by this much, which can't be seen and saves a third of the time. In small objects,
+ * where a hair decides whether one more line fits, they may be off by half of it.
+ */
 const FINE = 0.025;
+const SMALL = 40;
 
 const numbers = new WeakMap<Stroke[], number>();
 let count = 0;
@@ -413,6 +417,7 @@ class Shape {
   private mixes = new Map<string, Region>();
   private support: SupportPlan | null;
   private propped: Props[] | null = null;
+  private fine: number;
 
   constructor(s: Slicer, object: LiveObject, config: Values) {
     this.s = s;
@@ -420,6 +425,8 @@ class Shape {
     this.object = object;
     this.config = { ...config, ...object.config };
     this.support = planSupport(this.config);
+    const size = Math.max(object.max[0] - object.min[0], object.max[1] - object.min[1]);
+    this.fine = Math.max(size < SMALL ? FINE / 2 : FINE, num(this.config, 'resolution'));
     this.tops = layersOf(object.max[2], this.config, object.heights);
     // In the middle of each layer; a hair lower, so that a face at just this height still counts.
     this.planes = Float64Array.from(this.tops, (z, i) => (z + (this.tops[i - 1] ?? 0)) / 2 - 5e-5);
@@ -451,10 +458,9 @@ class Shape {
 
   /** The outline of a part on a layer. */
   private cut(solid: Solid, i: number): Area {
-    const { c, s } = this;
+    const { c, s, fine } = this;
     const k = Math.floor(i / BLOCK);
     const mode = word(this.config, 'slicing_mode');
-    const fine = Math.max(FINE, num(this.config, 'resolution'));
     const block = s.memo('cut', `${solid.key}|${k}|${mode}|${fine}`, () => {
       const body = s.body(solid.key, solid.part, this.planes);
       if (!body) return [];
