@@ -3,7 +3,14 @@ import { boxOf, paintOn, splitBodies } from '@alpaca/formats';
 import { z } from 'zod';
 import { arrangeObjects, orientObject } from '../engine/client.ts';
 import { jobObject, plateConfig } from '../engine/job.ts';
-import { addItems, addModelFile, bedOf, placeFree, projectFrom } from '../project/import.ts';
+import {
+  addItems,
+  addModelFile,
+  bedOf,
+  isOutside,
+  placeFree,
+  projectFrom,
+} from '../project/import.ts';
 import {
   addMesh,
   axisAngle,
@@ -258,16 +265,7 @@ function transform(label: string, refs: string[] | undefined, fn: (i: Item) => I
 /** Tells right away when something no longer fits on the bed. */
 function placement(items: Item[]) {
   const b = bed();
-  const outside = items.filter((i) => {
-    const box = itemBox(i);
-    return (
-      box.min[0] < 0 ||
-      box.min[1] < 0 ||
-      box.max[0] > b.width ||
-      box.max[1] > b.depth ||
-      box.max[2] > b.height
-    );
-  });
+  const outside = items.filter((i) => isOutside(i, b));
   return outside.length
     ? {
         warning: `${names(outside)} is outside the ${b.width} × ${b.depth} × ${b.height} mm build space.`,

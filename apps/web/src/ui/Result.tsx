@@ -1,8 +1,7 @@
 /** What the print will take, and what to do with it. */
 
 import { describeEvents } from '../commands/layers.ts';
-import { arrange } from '../commands/objects.ts';
-import { allowMixedTemperatures, exportFile, showLayers } from '../commands/print.ts';
+import { exportFile, showLayers } from '../commands/print.ts';
 import { act } from '../commands/registry.ts';
 import { openStudio, stopSending } from '../commands/send.ts';
 import { jobKey } from '../engine/job.ts';
@@ -13,10 +12,10 @@ import { itemsOn, useApp } from '../project/store.ts';
 import { num } from '../settings/values.ts';
 import { Pop } from './bits.tsx';
 import { PrinterOptions } from './Printers.tsx';
+import { Problem } from './Problem.tsx';
 import { shortFilament, useSetup } from './use.ts';
 
 const MIXED = /nozzle temperatures are incompatible/i;
-const CLOSE = /too close to others/i;
 
 const grams = (g: number) => (g < 10 ? g.toFixed(1) : Math.round(g).toString());
 
@@ -34,30 +33,8 @@ export function Result() {
   if (empty) return null;
   const fresh = isFresh(plate);
 
-  if (result?.error && !job && result.key === jobKey(project, plate)) {
-    const { message } = result.error;
-    const mixed = MIXED.test(message);
-    const close = CLOSE.test(message);
-    return (
-      <div className="result problem" role="alert">
-        {mixed
-          ? 'These filaments need different nozzle temperatures, so printing them together can clog the nozzle.'
-          : close
-            ? 'To print one object after the other, the print head needs more room between them.'
-            : message}{' '}
-        {mixed && (
-          <button type="button" className="word" onClick={() => act(allowMixedTemperatures({}))}>
-            Print them together anyway
-          </button>
-        )}
-        {close && (
-          <button type="button" className="word" onClick={() => act(arrange({}))}>
-            Move them apart
-          </button>
-        )}
-      </div>
-    );
-  }
+  if (result?.error && !job && result.key === jobKey(project, plate))
+    return <Problem message={result.error.message} />;
   const guess = fresh || !live ? null : estimate(live, config, project.printer.preset, plate);
   const s = guess ?? (result?.exact ? summarize(result.exact, config) : null);
   if (!s)

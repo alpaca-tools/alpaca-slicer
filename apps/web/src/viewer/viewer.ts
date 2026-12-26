@@ -10,7 +10,7 @@ import { limitsFor } from '../engine/heights.ts';
 import { endsOf } from '../engine/layers.ts';
 import { colorByOf, shownPreview } from '../engine/preview.ts';
 import { type Frame, frameOf, reframed } from '../project/frame.ts';
-import { type Bed, bedOf } from '../project/import.ts';
+import { type Bed, bedOf, isOutside } from '../project/import.ts';
 import { getMesh, itemBox, matrixOf, rotationBetween } from '../project/meshes.ts';
 import { type Place, partAt } from '../project/section.ts';
 import { shapeOf } from '../project/shapes.ts';
@@ -439,7 +439,7 @@ export class Viewer {
         ? 'ghost'
         : !item.printable
           ? 'skipped'
-          : this.outside(item)
+          : isOutside(item, this.size)
             ? 'outside'
             : '';
       const inside = s.selection.includes(item.id) ? (s.part ?? 'all') : '';
@@ -544,15 +544,6 @@ export class Viewer {
   private place(group: THREE.Group, item: Item) {
     group.matrix.fromArray(matrixOf(item.position, item.rotation, item.scale));
     group.matrixWorldNeedsUpdate = true;
-  }
-
-  private outside(item: Item): boolean {
-    const { min, max } = itemBox(item);
-    const { width, depth, height } = this.size;
-    const e = 0.01;
-    return (
-      min[0] < -e || min[1] < -e || max[0] > width + e || max[1] > depth + e || max[2] > height + e
-    );
   }
 
   private syncPaths(s: State, before: State | null) {

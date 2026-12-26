@@ -44,6 +44,25 @@ export function bedOf(machine: Config): Bed {
   };
 }
 
+const TINY = 0.01;
+
+/** Whether an object is larger than the build space. */
+export const isTooLarge = (item: Item, bed: Pick<Bed, 'width' | 'depth' | 'height'>): boolean => {
+  const [w, d, h] = sizeOf(itemBox(item));
+  return w > bed.width + TINY || d > bed.depth + TINY || h > bed.height + TINY;
+};
+
+/** Whether an object sticks out of the build space. */
+export const isOutside = (item: Item, bed: Pick<Bed, 'width' | 'depth' | 'height'>): boolean => {
+  const { min, max } = itemBox(item);
+  return (
+    Math.min(min[0], min[1]) < -TINY ||
+    max[0] > bed.width + TINY ||
+    max[1] > bed.depth + TINY ||
+    max[2] > bed.height + TINY
+  );
+};
+
 function keepOut(machine: Config): Bed['keepOut'] {
   const points = list(machine.bed_exclude_area)
     .map((p) => p.split('x').map(Number))

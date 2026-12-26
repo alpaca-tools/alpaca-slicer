@@ -205,6 +205,31 @@ test('cuts an object in two with the mouse', async ({ page }) => {
   await expect.poll(names).toEqual(['cube']);
 });
 
+test('says why a plate can’t be printed, and helps', async ({ page }) => {
+  await start(page);
+  const problem = page.locator('.result.problem');
+  const helped = () => expect(page.locator('.result')).toContainText('Takes', { timeout: 30_000 });
+
+  await run(page, 'add_shape', { shape: 'cone', size_mm: [20, 20, 20] });
+  await run(page, 'rotate_objects', { axis: 'x', degrees: 180 });
+  await expect(problem).toContainText('Cone hardly touches the plate', { timeout: 30_000 });
+  await problem.getByRole('button', { name: 'Turn on supports' }).click();
+  await helped();
+
+  await run(page, 'new_project');
+  await run(page, 'add_shape', { shape: 'box', size_mm: [300, 40, 10] });
+  await expect(problem).toContainText('Box is too large');
+  await problem.getByRole('button', { name: 'Cut it in two' }).click();
+  await page.getByRole('button', { name: 'Cut', exact: true }).click();
+  await helped();
+  expect((await run(page, 'get_project')).plates[0].objects).toHaveLength(2);
+
+  await run(page, 'choose_plate_type', { plate_type: 'Engineering Plate' });
+  await expect(problem).toContainText('PLA Basic can’t be printed on the Engineering Plate');
+  await problem.getByRole('button', { name: 'Use the Textured PEI Plate' }).click();
+  await helped();
+});
+
 test('prints supports only where they are painted', async ({ page }) => {
   await start(page);
   await open(page, table());

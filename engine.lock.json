@@ -1,11 +1,11 @@
 {
-  "tag": "alpaca-orca-2.5.0-6",
+  "tag": "alpaca-orca-2.5.0-8",
   "orca": "2.5.0",
-  "baseUrl": "https://github.com/alpaca-tools/orcaslicer-wasm/releases/download/alpaca-orca-2.5.0-6",
+  "baseUrl": "https://github.com/alpaca-tools/orcaslicer-wasm/releases/download/alpaca-orca-2.5.0-8",
   "files": {
-    "engine-mt.tar.gz": "c4e5829bbb912ea4915a8dfac8d934dca772808f68b64e24abe6b4f0860650db",
-    "engine-st.tar.gz": "8f82a6d25783c8f93fee086b322aeb0f12db0e8897acd55edd2cafd0aaa00e78",
-    "profiles.tar.gz": "96f13a870107d845bf925c11f42bb7c52b709a45c9dc5da896f7b1a176097521"
+    "engine-mt.tar.gz": "cb7cefff68e04e153cc9d1375ee8b0e8e80ca28aa8a5008cb0aa77bb9db35013",
+    "engine-st.tar.gz": "d829adbc0000a96dd21887af2106809a1e0de9c23108cc3a791cc35a75e50710",
+    "profiles.tar.gz": "6b80dfaae658315a16a1393dfcf2645f7df09d5f97ce28956aca3e5ee867a3da"
   },
   "filamentIds": {
     "url": "https://raw.githubusercontent.com/OrcaSlicer/OrcaSlicer/40ecc66f78ed72dc368e0c1ebe40d77f00cc8a19/resources/printers/bambu_filament_ids.json",
