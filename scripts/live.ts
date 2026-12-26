@@ -11,8 +11,14 @@ import { basename, join } from 'node:path';
 import factory from 'clipper2-wasm/dist/es/clipper2z.js';
 import { printed } from '../apps/web/src/engine/job.ts';
 import { liveJobFor } from '../apps/web/src/engine/live-job.ts';
+import { usual } from '../apps/web/src/engine/result.ts';
 import { getMesh } from '../apps/web/src/project/meshes.ts';
-import { FEATURES, parseGcode, type Toolpath } from '../packages/formats/src/index.ts';
+import {
+  FEATURES,
+  modelSeconds,
+  parseGcode,
+  type Toolpath,
+} from '../packages/formats/src/index.ts';
 import { BLOCK, type Piece, Slicer } from '../packages/live/src/index.ts';
 import { loadCatalog, openProject } from './node-engine.ts';
 
@@ -138,15 +144,17 @@ for (const path of paths) {
         live[p.first + i] = before ? total([before, t]) : t;
       });
     const moves = pieces.reduce((sum, p) => sum + p.path.count, 0);
+    const time = pieces.reduce((sum, p) => sum + seconds(p.path), 0);
     console.log(
-      `\n${basename(path)} plate ${n + 1}: ${live.length} layers, ${moves} moves, ${ms.toFixed(0)} ms, again ${again.toFixed(0)} ms`,
+      `\n${basename(path)} plate ${n + 1}: ${live.length} layers, ${moves} moves, ${time.toFixed(0)} s, sliced in ${ms.toFixed(0)} ms, again ${again.toFixed(0)} ms`,
     );
     const file = against && join(against, `${basename(path)}-${n + 1}.gcode`);
     if (!file || !existsSync(file)) {
       console.log(Object.fromEntries(total(live)));
       continue;
     }
-    const orca = parseGcode(new Uint8Array(readFileSync(file)));
+    const gcode = new Uint8Array(readFileSync(file));
+    const orca = parseGcode(gcode);
     const exact = volumes(orca);
     const a = total(live);
     const b = total(exact);
@@ -162,9 +170,13 @@ for (const path of paths) {
     );
     // What the app shows; supports are counted as if they had the thicker layers that Orca gives them.
     const used = pieces.reduce((sum, p) => sum + p.volume.reduce((a, b) => a + b, 0), 0);
-    const time = pieces.reduce((sum, p) => sum + seconds(p.path), 0);
     console.log(
-      `  ${'Shown'.padEnd(24)}${used.toFixed(0).padStart(9)}${y.toFixed(0).padStart(9)}  ${((used / y - 1) * 100).toFixed(1)} %, ${(time / 60).toFixed(1)} minutes`,
+      `  ${'Shown'.padEnd(24)}${used.toFixed(0).padStart(9)}${y.toFixed(0).padStart(9)}  ${((used / y - 1) * 100).toFixed(1)} %`,
+    );
+    const told = usual({ seconds: time, layers: live.length });
+    const real = modelSeconds(gcode) ?? 0;
+    console.log(
+      `  ${'Seconds'.padEnd(24)}${told.toFixed(0).padStart(9)}${real.toFixed(0).padStart(9)}  ${((told / real - 1) * 100).toFixed(1)} %`,
     );
     // Orca's supports have layers of their own, so layers are matched by height and compared without them.
     const twins = new Map(Array.from(orca.layerZ, (z, l) => [z.toFixed(2), l]));

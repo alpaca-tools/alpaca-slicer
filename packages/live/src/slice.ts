@@ -1,5 +1,5 @@
 /** Slices a plate a few layers at a time and keeps what it worked out, so that a change costs little. */
-import { type Mesh, type Toolpath, ToolpathBuilder, TRAVEL } from '@alpaca/formats';
+import { FEATURES, type Mesh, type Toolpath, ToolpathBuilder, TRAVEL } from '@alpaca/formats';
 import type { MainModule } from 'clipper2-wasm/dist/clipper2z';
 import { type Area, areaOf, islandsOf, Memo, NOTHING } from './area.ts';
 import { Clip, type Raw } from './clip.ts';
@@ -297,6 +297,7 @@ export class Slicer {
     let x = Number.NaN;
     let y = 0;
     let last = 0;
+    let before = 0;
     for (let l = from; l < to; l++) {
       const z = stack.z[l];
       const all = layers[l - from];
@@ -334,11 +335,13 @@ export class Slicer {
                   const way = Math.hypot(px - x, py - y);
                   if (way > 0.02) {
                     moves.add(x, y, px, py, limits.travelSpeed, limits.travelAcceleration, 0, -1);
-                    if (way > limits.farTravel) far++;
+                    const hidden = limits.hidden && INFILL.has(before) && INFILL.has(pen.kind);
+                    if (way > limits.farTravel && !hidden) far++;
                   }
                 }
                 x = px;
                 y = py;
+                before = pen.kind;
                 const feed = pen.area / filament;
                 const acceleration = Math.min(pen.acceleration, limits.extruding);
                 let length = 0;
@@ -358,6 +361,7 @@ export class Slicer {
           moves.cool(
             num(config, 'slow_down_layer_time', 0, last),
             num(config, 'slow_down_min_speed', 10, last) || 10,
+            limits.asideCools + far * limits.retractionCools,
           );
         let tool = last;
         for (let i = 0; i < moves.count; i++) {
@@ -373,13 +377,20 @@ export class Slicer {
         const haste = Math.min(1, ...sheets.map((s) => s.haste));
         time += (moves.time(limits) + far * limits.retraction) * haste;
       }
-      seconds.push(time);
+      seconds.push(support ? time : time + limits.aside);
     }
     const path = out.done();
     path.layerSeconds = Float32Array.from(seconds);
     return { first: from, path, tools, volume, mark, support };
   }
 }
+
+/** What lies between the walls and the shells. */
+const INFILL = new Set(
+  (['Sparse infill', 'Internal solid infill', 'Internal bridge', 'Gap infill'] as const).map((n) =>
+    FEATURES.indexOf(n),
+  ),
+);
 
 /** Settings that slow lines down so that a layer can cool. */
 const COOLING = ['slow_down_layer_time', 'slow_down_min_speed', 'filament_diameter'];

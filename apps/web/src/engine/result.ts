@@ -114,8 +114,9 @@ const PREPARE = 375;
 const lesson = (printer: string, plate: string, missing: string[]) =>
   missing.length ? [printer, plate, ...missing].join('|') : printer;
 
-/** Orca's time includes what printers do between layers, and moves the live engine doesn't have. */
-const usual = (n: LiveNumbers) => n.seconds * 1.13 + n.layers * 0.4;
+/** Orca's time also has the way to each next layer, and what printers do at the end. */
+export const usual = (n: Pick<LiveNumbers, 'seconds' | 'layers'>): number =>
+  n.seconds + n.layers * 0.1 + 20;
 
 const weightOf = (volume: number[], config: Config) =>
   volume.map(

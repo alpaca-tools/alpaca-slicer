@@ -85,7 +85,10 @@ describe('the pool', () => {
     };
     pool = new Pool(make, {} as WebAssembly.Module, size, shared);
   };
-  const slice = (j: LiveJob, focus = 0) => pool.slice(j, ['cube'], () => cube, focus, on);
+  const slice = (j: LiveJob, focus: number | ((z: ArrayLike<number>) => number) = 0) => {
+    const focusIn = typeof focus === 'number' ? () => focus : focus;
+    return pool.slice(j, ['cube'], () => cube, focusIn, on);
+  };
   /** Lets the workers take turns until nothing is left to do. */
   const work = (mark?: string) => {
     for (let busy = true; busy; ) {
@@ -118,6 +121,13 @@ describe('the pool', () => {
     pool.focus(0);
     workers[0].answer();
     expect(blocksAsked(workers[0])).toEqual([2, 0]);
+  });
+
+  it('finds that layer among the new ones, of which there may be more or fewer', () => {
+    slice(job(8), (z) => z.length - 1);
+    expect(workers.map((w) => blocksAsked(w)[0])).toEqual([3, 7]);
+    slice(job(6), (z) => z.length - 1);
+    expect(workers.map((w) => blocksAsked(w).at(-2))).toEqual([3, 5]);
   });
 
   it('gives work to whoever has none left', () => {
@@ -215,7 +225,13 @@ describe('the pool', () => {
     slice(job(2));
     const meshes = () => workers[0].heard.filter((m) => m.type === 'mesh');
     expect(meshes()).toHaveLength(1);
-    pool.slice({ config: A1, objects: [] }, [], () => cube, 0, on);
+    pool.slice(
+      { config: A1, objects: [] },
+      [],
+      () => cube,
+      () => 0,
+      on,
+    );
     slice(job(2));
     expect(meshes()).toHaveLength(2);
   });

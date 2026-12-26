@@ -1,5 +1,5 @@
 /** How long moves take: a planner like the one with which OrcaSlicer estimates G-code. */
-import { num, type Values } from './plan.ts';
+import { num, on, type Values, word } from './plan.ts';
 
 export interface Limits {
   /** mm/s */
@@ -15,7 +15,28 @@ export interface Limits {
   /** Travels longer than this pull the filament back, which costs so many seconds. */
   farTravel: number;
   retraction: number;
+  /** Travels from infill to infill don't, because nobody sees what oozes there. */
+  hidden: boolean;
+  /** Seconds that the printer steps aside for a picture after each layer. */
+  aside: number;
+  /** How much of that, and of a retraction, counts as time to cool. */
+  asideCools: number;
+  retractionCools: number;
+  /** Chains of short lines become arcs, and the printer doesn't brake within those. */
+  arcs: boolean;
 }
+
+/** How far the middle of a line may be from the arc that takes its place, mm. */
+const ARC_TOLERANCE = 0.03;
+
+/** The speed to the edge of the plate and back, mm/s. */
+const ASIDE = 300;
+
+/** Seconds for a way from one stop to the next. */
+const trip = (way: number, speed: number, acceleration: number): number =>
+  way * acceleration < speed * speed
+    ? 2 * Math.sqrt(way / acceleration)
+    : way / speed + speed / acceleration;
 
 export function limitsOf(c: Values): Limits {
   const speed = num(c, 'machine_max_speed_x', 500) || 500;
@@ -24,16 +45,35 @@ export function limitsOf(c: Values): Limits {
   const back = num(c, 'retraction_speed', 30) || 30;
   const lift = num(c, 'z_hop');
   const zSpeed = num(c, 'machine_max_speed_z', 30) || 30;
+  const pull = num(c, 'machine_max_acceleration_retracting', 5000) || 5000;
+  const zPull = num(c, 'machine_max_acceleration_z', 1500) || 1500;
+  const wipe = on(c, 'wipe') ? num(c, 'wipe_distance', 1) : 0;
+  const travelSpeed = Math.min(speed, num(c, 'travel_speed', 500) || 500);
+  // The A1 and the A1 mini leave the plate over its left edge, unless that could knock something over.
+  const [, out, slow] = word(c, 'time_lapse_gcode').match(/^G1 X-([\d.]+) F(\d+)/m) ?? [];
+  const steps = out && word(c, 'print_sequence') !== 'by object' && !on(c, 'spiral_mode');
+  const [beyond, crawl] = steps ? [Number(out), Number(slow) / 60] : [0, 1];
+  const half = steps ? num(c, 'printable_area', 0, 1) / 2 || 100 : 0;
   return {
     speed,
     extruding: num(c, 'machine_max_acceleration_extruding', 12000) || 12000,
     travelling,
     jerk: num(c, 'machine_max_jerk_x', 9) || 9,
     jerkE: num(c, 'machine_max_jerk_e', 3) || 3,
-    travelSpeed: Math.min(speed, num(c, 'travel_speed', 500) || 500),
+    travelSpeed,
     travelAcceleration: Math.min(travelling, num(c, 'travel_acceleration', 10000) || travelling),
     farTravel: num(c, 'retraction_minimum_travel', 1),
-    retraction: (2 * length) / back + (2 * lift) / zSpeed,
+    retraction:
+      2 * trip(length, back, pull) + 2 * trip(lift, zSpeed, zPull) + trip(wipe, speed, travelling),
+    hidden: on(c, 'reduce_infill_retraction') && num(c, 'sparse_infill_density') > 0,
+    aside:
+      trip(half, ASIDE, travelling) +
+      trip(beyond, crawl, travelling) +
+      trip(beyond, ASIDE, travelling) +
+      trip(half, travelSpeed, travelling),
+    asideCools: half / ASIDE + beyond / crawl + beyond / ASIDE,
+    retractionCools: (2 * length) / back + wipe / travelSpeed,
+    arcs: word(c, 'enable_arc_fitting') === 'enabled',
   };
 }
 
@@ -103,10 +143,10 @@ export class Moves {
     this.uy = bigger(this.uy, this.size);
   }
 
-  /** Slows the fastest lines down until the layer takes long enough to cool. */
-  cool(seconds: number, least: number) {
+  /** Slows the fastest lines down until the layer takes long enough to cool, `spent` included. */
+  cool(seconds: number, least: number, spent = 0) {
     const { count, length, speed, feed } = this;
-    let total = 0;
+    let total = spent;
     let top = 0;
     for (let i = 0; i < count; i++) {
       total += length[i] / speed[i];
@@ -114,7 +154,7 @@ export class Moves {
     }
     if (total >= seconds || !top) return;
     const time = (most: number) => {
-      let t = 0;
+      let t = spent;
       for (let i = 0; i < count; i++)
         t += length[i] / (feed[i] > 0 && speed[i] > most ? most : speed[i]);
       return t;
@@ -133,9 +173,9 @@ export class Moves {
 
   /** Seconds that the moves take with speeding up and slowing down. */
   time(limits: Limits): number {
-    const { count: n, length, speed, acceleration, feed, ux, uy, entry } = this;
+    const { count: n, length, speed, acceleration, feed, pen, ux, uy, entry } = this;
     if (!n) return 0;
-    const { jerk, jerkE } = limits;
+    const { jerk, jerkE, arcs } = limits;
     const safe = (i: number): number => {
       const v = speed[i];
       let s = v;
@@ -169,6 +209,13 @@ export class Moves {
       }
       let v = Math.min(v0, v1) * factor;
       if (before > v * 0.99 && own > v * 0.99) v = own;
+      if (arcs && limited && feed[i] > 0 && pen[i] === pen[i - 1]) {
+        const turn = Math.acos(Math.min(1, ux[i - 1] * ux[i] + uy[i - 1] * uy[i]));
+        if (Math.max(length[i - 1], length[i]) * turn < 8 * ARC_TOLERANCE) {
+          const radius = (length[i - 1] + length[i]) / 2 / turn;
+          v = Math.max(v, Math.min(v0, v1, Math.sqrt(acceleration[i] * radius)));
+        }
+      }
       entry[i] = v;
       before = own;
     }

@@ -100,14 +100,14 @@ export class Pool {
 
   /**
    * Starts a job; the one before is dropped. Returns its layers, before any of the handlers is called.
-   * `keep` names the project's meshes. What didn't change since the last job comes back as the very same
-   * piece.
+   * `keep` names the project's meshes, and `focusIn` the layer that is looked at. What didn't change since
+   * the last job comes back as the very same piece.
    */
   slice(
     job: LiveJob,
     keep: string[],
     meshOf: (id: string) => Mesh,
-    focus: number,
+    focusIn: (z: ArrayLike<number>) => number,
     on: Handlers,
   ): Stack {
     this.stop();
@@ -129,7 +129,8 @@ export class Pool {
       m.todo = [];
     }
     const { supports } = stack;
-    this.run = { job, keep, layers, left: supports ? 2 * blocks : blocks, focus, on };
+    const left = supports ? 2 * blocks : blocks;
+    this.run = { job, keep, layers, left, focus: focusIn(stack.z), on };
     const size = this.members.length;
     this.owner.length = Math.min(this.owner.length, blocks);
     this.pieces.length = Math.min(this.pieces.length, blocks);

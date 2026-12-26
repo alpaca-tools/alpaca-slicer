@@ -22,7 +22,13 @@ const REST_MS = 120;
 
 let pool: Pool | null = null;
 /** What the pool is or was busy with. `finish` lets go whoever waits for it. */
-let current: { plate: string; key: string; done: Promise<void>; finish: () => void } | null = null;
+let current: {
+  plate: string;
+  key: string;
+  z: ArrayLike<number>;
+  done: Promise<void>;
+  finish: () => void;
+} | null = null;
 let timer = 0;
 
 const store = (plate: string, live: LiveResult) =>
@@ -48,7 +54,21 @@ function timed(name: string, start: number) {
   performance.measure(name, { start });
 }
 
-const focusOf = (layers: number) => Math.min(app().layers.to ?? layers - 1, layers - 1);
+/** The layer in which something of this height is printed. */
+function layerAt(z: ArrayLike<number>, height: number): number {
+  let l = 0;
+  while (l < z.length - 1 && z[l] < height - 1e-3) l++;
+  return l;
+}
+
+/** The layer that is looked at. When others are about to take the place of the shown ones, the height counts. */
+function focusIn(z: ArrayLike<number>): number {
+  const { to } = app().layers;
+  const shown = shownPreview()?.z;
+  return to === null || !shown?.length
+    ? z.length - 1
+    : layerAt(z, shown[Math.min(to, shown.length - 1)]);
+}
 
 const recolored = new WeakMap<Piece, { key: string; piece: Piece }>();
 /**
@@ -167,7 +187,7 @@ function run() {
   };
   const on: Handlers = {
     piece(piece) {
-      const focus = focusOf(stack.z.length) - piece.first;
+      const focus = focusIn(stack.z) - piece.first;
       if (focus >= 0 && focus < BLOCK && !piece.support) timed('live first', start);
       if (!begun) {
         begun = true;
@@ -189,10 +209,8 @@ function run() {
       finish();
     },
   };
-  current = { plate, key, done, finish };
-  const layers = old?.preview.z.length ?? Number.MAX_SAFE_INTEGER;
-  stack = pool.slice(job, meshesOf(project), getMesh, focusOf(layers), on);
-  pool.focus(focusOf(stack.z.length));
+  stack = pool.slice(job, meshesOf(project), getMesh, focusIn, on);
+  current = { plate, key, z: stack.z, done, finish };
 }
 
 /** Resolves when the layers of the shown plate are those of the project as it is now. */
@@ -218,12 +236,7 @@ function keepHeight() {
     plate = s.plate;
     if (!before || same(before, now)) return;
     const { from, to } = s.layers;
-    const at = (i: number) => {
-      const height = before[Math.min(i, before.length - 1)];
-      let k = 0;
-      while (k < now.length - 1 && now[k] < height - 1e-3) k++;
-      return k;
-    };
+    const at = (i: number) => layerAt(now, before[Math.min(i, before.length - 1)]);
     const top = to === null ? null : at(to);
     set({ layers: { from: from ? at(from) : 0, to: top === now.length - 1 ? null : top } });
   };
@@ -239,10 +252,7 @@ export function startLive() {
   );
   useApp.subscribe(keepHeight());
   useApp.subscribe((s, before) => {
-    if (s.layers !== before.layers && pool) {
-      const layers = s.live[s.plate]?.preview.z.length;
-      if (layers) pool.focus(focusOf(layers));
-    }
+    if (s.layers !== before.layers && current) pool?.focus(focusIn(current.z));
     if (s.project === before.project && s.plate === before.plate && s.mode === before.mode) return;
     if (s.mode === 'preview' || !s.live[s.plate]) run();
     else {

@@ -5,11 +5,16 @@
 </p>
 
 <p align="center">
-  <a href="https://alpaca-tools.github.io/alpaca-slicer/"><b>Open Alpaca Slicer</b></a>
+  <a href="https://slicer.alpacatools.org/"><b>Open Alpaca Slicer</b></a>
 </p>
 
 <p align="center">
-  <a href="https://alpaca-tools.github.io/alpaca-slicer/"><img src="docs/layers.webp" alt="A storage bin cut open at layer 124 of 200. Below it stands: Print on A1 in PLA Basic with 0.20 mm layers, 2 walls, 15 % grid infill, no supports and a brim if needed. Takes 1 h 46 min and 71 g." width="100%"></a>
+  <a href="https://slicer.alpacatools.org/">
+    <picture>
+      <source media="(prefers-reduced-motion: reduce)" srcset="docs/layers.webp">
+      <img src="docs/film.webp" alt="An alpaca with glasses grows out of the build plate. Its layers come off from the top until the infill shows. A click on “15 % grid” in the sentence below opens a menu, and the infill changes while the slider moves." width="100%">
+    </picture>
+  </a>
 </p>
 
 <p align="center">
@@ -31,6 +36,14 @@ works offline.
 > This is an early version. Look through the layers before you print.
 
 ## What it does
+
+<table>
+  <tr>
+    <td width="33%"><img src="docs/heights.webp" alt="The alpaca with stripes from blue to red, blue where a surface slopes"><br>Thin layers where the shape needs them</td>
+    <td width="33%"><img src="docs/cut.webp" alt="A plane goes through the alpaca at 25.3 mm, and the half above it is see-through"><br>Cuts, with pegs to join the halves</td>
+    <td width="33%"><img src="docs/paint.webp" alt="A white alpaca with orange glasses and dark eyes, under a round brush"><br>Several colours, painted on</td>
+  </tr>
+</table>
 
 - Opens 3MF, STL and OBJ. Projects from Bambu Studio, OrcaSlicer and MakerWorld keep their plates, colours
   and the settings of their designer.
@@ -107,10 +120,10 @@ the code.
 
 ## How fast it is
 
-On an Apple M1 Pro a second visit is ready in half a second, and a model with 250,000 triangles appears in 0.2
-seconds. After a change, the quick preview shows all layers of a Benchy in 0.05 to 0.25 seconds, and the exact
-slice takes about 1.5. The filament is within 0.3 % of what Bambu Studio says for the same project.
-[All measurements](docs/performance.md), with the known differences.
+On an Apple M1 Pro with other programs running, a second visit is ready in 0.4 to 0.7 seconds, and a model with
+250,000 triangles appears in about 0.2. After a change, the quick preview shows all layers of a Benchy in 0.03 to
+0.35 seconds, and the exact slice takes about 1.8. For most projects the filament is within 2 % and the time
+within 7 % of what Bambu Studio says. [All measurements](docs/performance.md), with the known differences.
 
 ## Work on it
 
@@ -122,6 +135,9 @@ npm run dev
 ```
 
 `npm test` runs the unit tests, `npm run test:e2e` the browser tests against the build from `npm run build`.
+`node scripts/slice.ts file.3mf` slices without a browser, `node scripts/measure.ts` measures the speed, and
+`node scripts/pictures.ts` makes the pictures on this page. The alpaca is ours, from `scripts/alpaca.ts`, and
+free to use for anything ([CC0](https://creativecommons.org/publicdomain/zero/1.0/)).
 
 ## License
 
