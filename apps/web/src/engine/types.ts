@@ -73,6 +73,7 @@ export type OptionType =
   | 'percents'
   | 'floatsOrPercents'
   | 'strings'
+  | 'enums'
   | 'points'
   | 'none';
 

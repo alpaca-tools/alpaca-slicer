@@ -11,22 +11,11 @@ import {
 import type { Tower } from '../engine/tower.ts';
 import type { Config, Schema, SliceResult } from '../engine/types.ts';
 import type { Catalog } from '../settings/catalog.ts';
+import { bothNames, forBoth } from '../settings/dialect.ts';
 import { configOf } from '../settings/edit.ts';
-import { at } from '../settings/values.ts';
 import { bedOf } from './import.ts';
 import { getMesh, itemMatrix } from './meshes.ts';
 import type { Project } from './types.ts';
-
-/** Bambu Studio's names for values that Orca has renamed; Orca reads these as well. */
-const BAMBU: Record<string, Record<string, string>> = {
-  enable_arc_fitting: { enabled: '1', disabled: '0' },
-  ensure_vertical_shell_thickness: {
-    ensure_all: 'enabled',
-    ensure_moderate: 'partial',
-    ensure_critical_only: 'partial',
-    none: 'disabled',
-  },
-};
 
 /** Orca's configuration with the notes that Bambu Studio and Orca keep about it. */
 export function projectSettings(
@@ -34,17 +23,12 @@ export function projectSettings(
   schema: Schema,
   catalog: Catalog,
 ): Record<string, string | string[]> {
-  const out: Config = { ...configOf(schema, catalog, project) };
-  for (const [key, names] of Object.entries(BAMBU)) {
-    const v = at(out[key]);
-    if (v !== undefined && names[v]) out[key] = names[v];
-  }
   const { printer, process, filaments } = project;
   // Both apps reset every value that isn't listed here when they open a project.
   const keys = (c: Config, base?: Config) =>
-    [...new Set([...Object.keys(c), ...Object.keys(base ?? {})])].sort().join(';');
+    bothNames([...Object.keys(c), ...Object.keys(base ?? {})]).join(';');
   return {
-    ...out,
+    ...forBoth(configOf(schema, catalog, project)),
     from: 'project',
     name: 'project_settings',
     version: COMPATIBLE_VERSION,
@@ -112,8 +96,12 @@ export function projectFile(
       .filter((i) => index.has(i.plate))
       .map((i) => ({
         name: i.name,
-        parts: i.parts.map((p) => ({ ...p, mesh: getMesh(p.mesh) })),
-        settings: i.settings,
+        parts: i.parts.map((p) => ({
+          ...p,
+          mesh: getMesh(p.mesh),
+          settings: forBoth(p.settings),
+        })),
+        settings: forBoth(i.settings),
         transform: itemMatrix(i),
         plate: index.get(i.plate)!,
         printable: i.printable,

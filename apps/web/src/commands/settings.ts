@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { OptionDef } from '../engine/types.ts';
+import { withoutFilament } from '../project/filaments.ts';
 import { app, commit, notify } from '../project/store.ts';
 import type { Project } from '../project/types.ts';
 import type { PresetKind } from '../settings/catalog.ts';
@@ -10,9 +11,11 @@ import {
   isEditable,
   kindOf,
   labelOf,
+  parseSetting,
   placeOf,
   readable,
   searchSettings,
+  spoken,
   valueAt,
   type Where,
   withSetting,
@@ -73,8 +76,9 @@ function describe(key: string, where?: Where) {
   return {
     key,
     name: labelOf(key, def),
-    value: v.value,
-    ...(v.changed ? { preset_value: v.before } : {}),
+    value: spoken(v.value),
+    ...(v.inherited === undefined ? {} : { default: v.inherited }),
+    ...(v.changed ? { preset_value: spoken(v.before) } : {}),
     ...(def.sidetext ? { unit: def.sidetext } : {}),
   };
 }
@@ -130,7 +134,7 @@ export const changeSettings = command({
   name: 'change_settings',
   title: 'Change settings',
   description:
-    'Changes one or more settings, for example {"wall_loops": 3, "sparse_infill_density": "25%", "enable_support": true}. Values are checked; nothing changes if one is wrong. With `object` they apply to that object only. The plate is sliced again afterwards. Returns the old and new values.',
+    'Changes one or more settings, for example {"wall_loops": 3, "sparse_infill_density": "25%", "enable_support": true}. Values are checked; nothing changes if one is wrong. “default” leaves a filament setting to the printer. With `object` they apply to that object only. The plate is sliced again afterwards. Returns the old and new values.',
   input: z.object({
     settings: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])),
     ...placeInput,
@@ -144,11 +148,11 @@ export const changeSettings = command({
     let project = s.project;
     const done = entries.map(([key, input]) => {
       const def = option(key);
-      const value = parseInput(def, input);
+      const value = parseSetting(s.schema, key, input);
       const where = whereFor(key, def, place);
       const old = valueAt(s.schema, s.catalog, project, key, where).value;
       project = withSetting(s.schema, s.catalog, project, key, value, where);
-      return { key, name: labelOf(key, def), from: old, to: value };
+      return { key, name: labelOf(key, def), from: spoken(old), to: spoken(value) };
     });
     commit(
       done.length === 1 ? labelOf(done[0].key, s.schema.options[done[0].key]) : 'Settings',
@@ -472,20 +476,7 @@ export const removeFilament = command({
     if (project.filaments.length < 2) throw new Error('A print needs at least one filament.');
     if (number > project.filaments.length)
       throw new Error(`There are ${project.filaments.length} filaments.`);
-    const move = (s: Record<string, string>): Record<string, string> => {
-      const n = Number(s.extruder);
-      if (!n || n < number) return s;
-      return { ...s, extruder: String(n === number ? 1 : n - 1) };
-    };
-    commit('Remove filament', {
-      ...project,
-      filaments: project.filaments.filter((_, i) => i !== number - 1),
-      items: project.items.map((i) => ({
-        ...i,
-        settings: move(i.settings),
-        parts: i.parts.map((p) => ({ ...p, settings: move(p.settings) })),
-      })),
-    });
+    commit('Remove filament', withoutFilament(project, number));
     return summary();
   },
 });

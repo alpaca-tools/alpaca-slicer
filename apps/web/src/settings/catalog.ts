@@ -3,6 +3,7 @@
  * then the templates it includes, then its own values (PresetBundle::load_vendor_configs_from_json).
  */
 import type { Config, Schema } from '../engine/types.ts';
+import { toOrca } from './dialect.ts';
 import { list, shape } from './values.ts';
 
 export type PresetKind = 'machine' | 'process' | 'filament';
@@ -98,7 +99,7 @@ export class Catalog {
     if (own.inherits) Object.assign(out, this.raw(kind, String(own.inherits), depth + 1));
     for (const name of [own.include ?? []].flat())
       Object.assign(out, this.raw(kind, String(name), depth + 1));
-    for (const [k, v] of Object.entries(own)) if (!NOT_VALUES.has(k)) out[k] = v;
+    for (const [k, v] of Object.entries(toOrca(own, 'project'))) if (!NOT_VALUES.has(k)) out[k] = v;
     return out;
   }
 
@@ -110,7 +111,7 @@ export class Catalog {
     out = {};
     for (const [k, v] of Object.entries(this.raw(kind, name))) {
       const def = this.schema.options[k];
-      if (def || KEPT.has(k)) out[k] = shape(k, def, v);
+      if (def || KEPT.has(k)) out[k] = shape(def, v);
     }
     // A list that follows a table of variants has one entry (or two) for each of its columns.
     for (const [k, v] of Object.entries(out)) {

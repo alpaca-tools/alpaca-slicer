@@ -1,6 +1,7 @@
 /**
- * Writes projects the way Bambu Studio and OrcaSlicer store them. With sliced plates the same file is
- * a `.gcode.3mf`, which Bambu printers print from.
+ * Writes projects the way Bambu Studio and OrcaSlicer store them. With sliced plates the file is a
+ * `.gcode.3mf`, which Bambu printers print from. That one goes without the models: next to a model Bambu
+ * Studio ignores the G-code and slices again, so what gets printed would not be what was looked at.
  */
 import { strToU8, type Zippable, zipSync } from 'fflate';
 import { md5 } from './md5.ts';
@@ -51,6 +52,9 @@ export interface WriteInput {
 
 /** Bambu Studio asks for its own version here; OrcaSlicer 2.5 states this one for its format. */
 export const COMPATIBLE_VERSION = '02.08.01.55';
+
+/** Orca's advice to open the door of a closed printer. Bambu Studio has none like it in its files. */
+const CLOSED_CHAMBER = '1000C001';
 const ORCA_VERSION = '2.5.0';
 
 const CORE = 'http://schemas.microsoft.com/3dmanufacturing/core/2015/02';
@@ -101,6 +105,24 @@ function meshXml(id: number, mesh: Mesh, paint: Paint): string {
   return out.join('');
 }
 
+const HEADER = strToU8('; HEADER_BLOCK_START\n');
+
+/**
+ * Adds the line without which Bambu Studio doesn't read the settings inside the G-code. It would guess
+ * densities and accelerations then, and show a wrong weight and a time that is off by hours.
+ */
+export function signGcode(gcode: Uint8Array): Uint8Array {
+  if (!HEADER.every((byte, i) => gcode[i] === byte)) return gcode;
+  const line = strToU8(
+    `; BambuStudio ${COMPATIBLE_VERSION} compatible, made by Alpaca Slicer with OrcaSlicer ${ORCA_VERSION}\n`,
+  );
+  const out = new Uint8Array(gcode.length + line.length);
+  out.set(HEADER);
+  out.set(line, HEADER.length);
+  out.set(gcode.subarray(HEADER.length), HEADER.length + line.length);
+  return out;
+}
+
 /** Bambu Studio's number for an object, also found in the G-code, so that the printer can skip it. */
 export const identifyId = (index: number) => 100 + index;
 
@@ -128,8 +150,11 @@ const NOZZLE_TYPES: Record<string, number> = {
   'TPU High Flow': 3,
 };
 
-function sliceInfo(input: WriteInput, plate: WritePlate, index: number, ids: number[]): string {
-  const { stats, toolpath } = plate.sliced!;
+/** Support material has names of its own, by which the printer finds it in the AMS. */
+const SUPPORT_TYPES: Record<string, string> = { PLA: 'PLA-S', PA: 'PA-S', ABS: 'ABS-S' };
+
+function sliceInfo(input: WriteInput, index: number): string {
+  const { gcode, stats, toolpath } = input.plates[index].sliced!;
   const s = input.settings;
   const at = (key: string, i = 0) => {
     const v = s[key];
@@ -157,8 +182,13 @@ function sliceInfo(input: WriteInput, plate: WritePlate, index: number, ids: num
   if (info?.limitFilamentMaps?.length)
     out += meta(pad, 'limit_filament_maps', info.limitFilamentMaps.join(' '));
 
-  input.objects.forEach((o, i) => {
-    if (o.plate === index && o.printable)
+  const here = input.objects.filter((o) => o.plate === index);
+  const ids = objectIds(
+    here.map((o) => o.printable),
+    gcode,
+  );
+  here.forEach((o, i) => {
+    if (o.printable)
       out += `${pad}<object identify_id="${ids[i]}" name="${escapeXml(o.name)}" skipped="false" />\n`;
   });
 
@@ -172,15 +202,18 @@ function sliceInfo(input: WriteInput, plate: WritePlate, index: number, ids: num
   }
   for (let f = 0; f < count; f++) {
     if (!(stats.filamentMm[f] > 0)) continue;
+    const kind = at('filament_type', f);
+    const support = at('filament_is_support', f) === '1' && SUPPORT_TYPES[kind];
     out +=
       `${pad}<filament id="${f + 1}" tray_info_idx="${escapeXml(at('filament_ids', f))}"` +
-      ` type="${escapeXml(at('filament_type', f))}" color="${escapeXml(at('filament_colour', f))}"` +
+      ` type="${escapeXml(support || kind)}" color="${escapeXml(at('filament_colour', f))}"` +
       ` used_m="${(stats.filamentMm[f] / 1000).toFixed(2)}" used_g="${(stats.filamentG[f] ?? 0).toFixed(2)}"` +
       ` group_id="0" nozzle_diameter="${nozzle.toFixed(2)}" volume_type="${type}"` +
       ` used_for_object="${uses.has(`${f}o`)}" used_for_support="${uses.has(`${f}s`)}"/>\n`;
   }
   for (const w of info?.warnings ?? [])
-    out += `${pad}<warning msg="${escapeXml(w.msg)}" level="${w.level}" error_code ="${escapeXml(w.errorCode)}"  />\n`;
+    if (w.errorCode !== CLOSED_CHAMBER)
+      out += `${pad}<warning msg="${escapeXml(w.msg)}" level="${w.level}" error_code ="${escapeXml(w.errorCode)}"  />\n`;
   out += `${pad}<nozzle id="0" extruder_id="1" nozzle_diameter="${nozzle}" volume_type="${type}"/>\n`;
   if (info?.layerFilaments.length) {
     out += `${pad}<layer_filament_lists>\n`;
@@ -231,7 +264,8 @@ function eventsXml(plates: WritePlate[], filaments: number): string | null {
 }
 
 export function writeThreeMf(input: WriteInput): Uint8Array {
-  const { objects, plates, bed } = input;
+  const { plates, bed } = input;
+  const objects = plates.some((p) => p.sliced) ? [] : input.objects;
   const files: Zippable = {};
   const put = (path: string, text: string) => {
     files[path] = strToU8(text);
@@ -256,18 +290,6 @@ export function writeThreeMf(input: WriteInput): Uint8Array {
     return id;
   };
 
-  const ids = objects.map((_, i) => identifyId(i));
-  plates.forEach((p, n) => {
-    if (!p.sliced) return;
-    const here = objects.flatMap((o, i) => (o.plate === n ? [i] : []));
-    const own = objectIds(
-      here.map((i) => objects[i].printable),
-      p.sliced.gcode,
-    );
-    here.forEach((i, k) => {
-      ids[i] = own[k];
-    });
-  });
   const resources: string[] = [];
   const build: string[] = [];
   const config: string[] = [];
@@ -326,7 +348,7 @@ export function writeThreeMf(input: WriteInput): Uint8Array {
     objects.forEach((o, k) => {
       if (o.plate !== i) return;
       config.push(
-        `    <model_instance>\n${meta('      ', 'object_id', meshes.length + 1 + k)}${meta('      ', 'instance_id', 0)}${meta('      ', 'identify_id', ids[k])}    </model_instance>\n`,
+        `    <model_instance>\n${meta('      ', 'object_id', meshes.length + 1 + k)}${meta('      ', 'instance_id', 0)}${meta('      ', 'identify_id', identifyId(k))}    </model_instance>\n`,
       );
     });
     config.push('  </plate>\n');
@@ -369,8 +391,10 @@ export function writeThreeMf(input: WriteInput): Uint8Array {
     '3D/3dmodel.model',
     `${head}${info('Application', `BambuStudio-${COMPATIBLE_VERSION}`)}${info('BambuStudio:3mfVersion', '1')}${info('OrcaSlicer', ORCA_VERSION)}${info('Title', input.title)} <resources>\n${resources.join('')} </resources>\n <build>\n${build.join('')} </build>\n</model>\n`,
   );
-  put('3D/_rels/3dmodel.model.rels', relations([[`/${OBJECTS}`, 'rel-1', MODEL_REL]]));
-  put(OBJECTS, `${head} <resources>\n${meshes.join('')} </resources>\n <build/>\n</model>\n`);
+  if (meshes.length) {
+    put('3D/_rels/3dmodel.model.rels', relations([[`/${OBJECTS}`, 'rel-1', MODEL_REL]]));
+    put(OBJECTS, `${head} <resources>\n${meshes.join('')} </resources>\n <build/>\n</model>\n`);
+  }
   put('Metadata/model_settings.config', `${XML}<config>\n${config.join('')}</config>\n`);
   put('Metadata/project_settings.config', JSON.stringify(input.settings, null, 4));
   const heights = objects.flatMap((o, i) =>
@@ -394,8 +418,9 @@ export function writeThreeMf(input: WriteInput): Uint8Array {
       png(`pick_${i + 1}`, p.images.pick);
     }
     if (p.sliced) {
-      files[`Metadata/plate_${i + 1}.gcode`] = p.sliced.gcode;
-      put(`Metadata/plate_${i + 1}.gcode.md5`, md5(p.sliced.gcode).toUpperCase());
+      const gcode = signGcode(p.sliced.gcode);
+      files[`Metadata/plate_${i + 1}.gcode`] = gcode;
+      put(`Metadata/plate_${i + 1}.gcode.md5`, md5(gcode).toUpperCase());
     }
   });
   const sliced = plates.flatMap((p, i) => (p.sliced ? [i] : []));
@@ -412,7 +437,7 @@ export function writeThreeMf(input: WriteInput): Uint8Array {
     );
   put(
     'Metadata/slice_info.config',
-    `${XML}<config>\n  <header>\n    <header_item key="X-BBL-Client-Type" value="slicer"/>\n    <header_item key="X-BBL-Client-Version" value="${COMPATIBLE_VERSION}"/>\n  </header>\n${sliced.map((i) => sliceInfo(input, plates[i], i, ids)).join('')}</config>\n`,
+    `${XML}<config>\n  <header>\n    <header_item key="X-BBL-Client-Type" value="slicer"/>\n    <header_item key="X-BBL-Client-Version" value="${COMPATIBLE_VERSION}"/>\n  </header>\n${sliced.map((i) => sliceInfo(input, i)).join('')}</config>\n`,
   );
   if (sliced.length)
     put(

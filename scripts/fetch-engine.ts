@@ -7,13 +7,15 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 
 interface Lock {
   tag: string;
   orca: string;
   baseUrl: string;
   files: Record<string, string>;
+  /** Orca's table of the ids that Bambu's printers know filaments by. */
+  filamentIds: { url: string; sha256: string };
 }
 
 const root = resolve(import.meta.dirname, '..');
@@ -21,13 +23,14 @@ const lock: Lock = JSON.parse(readFileSync(join(root, 'engine.lock.json'), 'utf8
 const out = join(root, 'apps/web/public');
 const cache = join(root, 'node_modules/.cache/alpaca-engine', lock.tag);
 
-async function download(name: string, sha256: string): Promise<string> {
+async function download(url: string, sha256: string): Promise<string> {
+  const name = basename(url);
   const path = join(cache, name);
   const ok = () => createHash('sha256').update(readFileSync(path)).digest('hex') === sha256;
   if (existsSync(path) && ok()) return path;
   mkdirSync(cache, { recursive: true });
   console.log(`Downloading ${name}`);
-  const response = await fetch(`${lock.baseUrl}/${name}`);
+  const response = await fetch(url);
   if (!response.ok) throw new Error(`${name}: HTTP ${response.status}`);
   writeFileSync(path, new Uint8Array(await response.arrayBuffer()));
   if (!ok()) {
@@ -43,7 +46,7 @@ const unpack = (archive: string, into: string) => {
 };
 
 /** One file with every Bambu preset, and those of Orca's filament library that they build on. */
-function writePresets(profiles: string) {
+async function writePresets(profiles: string) {
   const read = (path: string) => JSON.parse(readFileSync(join(profiles, path), 'utf8'));
   const bundle: Record<string, any> = {
     version: '',
@@ -73,6 +76,10 @@ function writePresets(profiles: string) {
     if (missing.size) load('OrcaFilamentLibrary', 'filament', (n) => missing.has(n));
     if (Object.keys(bundle.filament).length === before) break;
   }
+  const { url, sha256 } = lock.filamentIds;
+  const { filaments } = JSON.parse(readFileSync(await download(url, sha256), 'utf8'));
+  for (const p of Object.values<any>(bundle.filament))
+    if (filaments[p.filament_id]) p.filament_id = filaments[p.filament_id].bambu_id;
   mkdirSync(join(out, 'presets'), { recursive: true });
   const json = JSON.stringify(bundle);
   writeFileSync(join(out, 'presets/bambu.json'), json);
@@ -98,14 +105,15 @@ if (from) {
   );
   if (profiles) unpack(profiles, work);
 } else {
-  for (const [name, sha] of Object.entries(lock.files)) unpack(await download(name, sha), work);
+  for (const [name, sha256] of Object.entries(lock.files))
+    unpack(await download(`${lock.baseUrl}/${name}`, sha256), work);
 }
 const engine = join(out, 'engine');
 rmSync(engine, { recursive: true, force: true });
 mkdirSync(engine, { recursive: true });
 for (const v of ['st', 'mt'])
   if (existsSync(join(work, v))) renameSync(join(work, v), join(engine, v));
-if (existsSync(join(work, 'profiles'))) writePresets(join(work, 'profiles'));
+if (existsSync(join(work, 'profiles'))) await writePresets(join(work, 'profiles'));
 const schema = [join(engine, 'st/schema.json'), join(engine, 'mt/schema.json')].find(existsSync);
 if (schema) renameSync(schema, join(engine, 'schema.json'));
 rmSync(join(engine, 'mt/schema.json'), { force: true });

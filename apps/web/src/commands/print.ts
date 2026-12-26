@@ -1,11 +1,11 @@
-import { FEATURES, objectIds } from '@alpaca/formats';
+import { FEATURES, objectIds, signGcode } from '@alpaca/formats';
 import { z } from 'zod';
 import { duration, summarize } from '../engine/result.ts';
 import { cancelSlice, isFresh, slicePlate } from '../engine/slicing.ts';
 import { modelFile, projectFile } from '../project/export.ts';
 import { app, commit, itemsOn, notify, type PlateResult, set } from '../project/store.ts';
 import type { Plate } from '../project/types.ts';
-import { changedSettings, configOf, labelOf, valueAt } from '../settings/edit.ts';
+import { changedSettings, configOf, labelOf, spoken, valueAt } from '../settings/edit.ts';
 import { command } from './registry.ts';
 import { describeItem, loaded, round } from './shared.ts';
 
@@ -77,8 +77,8 @@ export const getProject = command({
         return {
           key,
           name: labelOf(key, s.schema.options[key]),
-          value: v.value,
-          preset_value: v.before,
+          value: spoken(v.value),
+          preset_value: spoken(v.before),
           ...(where.slot !== undefined ? { filament: where.slot + 1 } : {}),
         };
       }),
@@ -297,7 +297,7 @@ export const exportFile = command({
       );
       bytes = projectFile(project, schema, catalog, { images, towers: app().towers });
     } else if (format === 'stl') bytes = modelFile(project, target.plate.id);
-    else if (format === 'gcode') bytes = (await sliced(target.plate.id)).gcode;
+    else if (format === 'gcode') bytes = signGcode((await sliced(target.plate.id)).gcode);
     else bytes = await plateFile(target.plate.id);
     save(name, bytes);
     notify(`Saved ${name}.`);

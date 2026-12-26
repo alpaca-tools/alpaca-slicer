@@ -278,6 +278,7 @@ interface ConfigObject {
 }
 
 interface ConfigPlate extends FilePlate {
+  sliced?: boolean;
   instances: Array<{ object: string; instance: number }>;
 }
 
@@ -341,6 +342,7 @@ function readConfig(bytes: Uint8Array | undefined) {
         else if (key === 'instance_id') instance.instance = Number(value) || 0;
       } else if (plate) {
         if (key === 'plater_name') plate.name = value;
+        else if (key === 'gcode_file') plate.sliced = value !== '';
         else if (!/^(plater_id|locked|.*_file)$/.test(key)) plate.settings[key] = value;
       } else if (part) {
         if (key === 'name') part.name = value;
@@ -527,7 +529,12 @@ export function readThreeMf(bytes: Uint8Array): ProjectFile {
       printable: item.printable,
     });
   }
-  if (!objects.length) throw new Error('This 3MF file contains no model.');
+  if (!objects.length)
+    throw new Error(
+      orca.plates.some((p) => p.sliced)
+        ? 'This file holds only the finished G-code for a printer. Open the project it was made from instead.'
+        : 'This 3MF file contains no model.',
+    );
 
   // The profiles count model objects, and an object with several instances is only one of those.
   const order = [...new Set(items.map((i) => i.id))];

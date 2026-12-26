@@ -10,6 +10,7 @@ import {
 } from '@alpaca/formats';
 import type { Config, Schema } from '../engine/types.ts';
 import type { Catalog, PresetKind } from '../settings/catalog.ts';
+import { orcaNames, toOrca } from '../settings/dialect.ts';
 import { isEditable } from '../settings/edit.ts';
 import {
   type Choice,
@@ -113,13 +114,13 @@ export function toItem(o: FileObject, plate: string, offset: Vec3 = [0, 0, 0]): 
       type: p.type,
       mesh: addMesh(p.mesh),
       matrix: multiply(translate(-c[0], -c[1], -c[2]), matrices[i]),
-      settings: p.settings,
+      settings: toOrca(p.settings, 'object'),
       paint: p.paint,
     })),
     position: [place(0) + offset[0], place(1) + offset[1], place(2) + offset[2]],
     rotation: skewed ? [0, 0, 0, 1] : quatFromRows(rows),
     scale: skewed ? [1, 1, 1] : scale,
-    settings: o.settings,
+    settings: toOrca(o.settings, 'object'),
     printable: o.printable,
   };
 }
@@ -255,7 +256,7 @@ function choose(
     const def = schema.options[key];
     if (!def || !scopes.includes(def.scope) || FROM_CATALOG.test(key) || own[key] === undefined)
       if (!def || !changed.has(key)) continue;
-    const value = shape(key, def, raw);
+    const value = shape(def, raw);
     if (Array.isArray(value) && (!value.length || value.includes('nil'))) continue;
     const mine = own[key];
     // Lists may have another number of columns than Orca's preset; one value for all is comparable.
@@ -280,12 +281,12 @@ export function readSetup(
   catalog: Catalog,
   fallback: Setup,
 ): { setup: Setup; otherPrinter: string | null } {
-  const s = file.settings;
-  if (!s) return { setup: fallback, otherPrinter: null };
+  if (!file.settings) return { setup: fallback, otherPrinter: null };
+  const s = toOrca(file.settings, 'project');
   const count = Math.max(1, list(s.filament_colour ?? s.filament_settings_id).length);
   const inherits = list(s.inherits_group);
   const different = list(s.different_settings_to_system).map(
-    (d) => new Set(d.split(';').filter(Boolean)),
+    (d) => new Set(d.split(';').filter(Boolean).flatMap(orcaNames)),
   );
   const none = new Set<string>();
   const name = (kind: PresetKind, id: string | undefined, group: number) =>

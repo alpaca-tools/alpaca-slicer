@@ -1,6 +1,6 @@
 /** One setting: its name, a control that fits its type, and on demand what it does. */
 import { useState } from 'react';
-import { choiceLabel, kindOf, labelOf, valueAt, type Where } from '../settings/edit.ts';
+import { kindOf, labelOf, readable, valueAt, type Where } from '../settings/edit.ts';
 import { entryType } from '../settings/values.ts';
 import { NumberField, Switch } from './bits.tsx';
 import { change, reset, useSetup } from './use.ts';
@@ -20,17 +20,20 @@ export function Control({ k, where }: { k: string; where?: Where }) {
   const { schema, catalog, project } = useSetup();
   const def = schema.options[k];
   const w = where ?? { kind: kindOf(def) };
-  const { value } = valueAt(schema, catalog, project, k, w);
+  const { value, inherited } = valueAt(schema, catalog, project, k, w);
   const label = labelOf(k, def);
   const put = (v: string | boolean) => change({ [k]: v }, w);
   const type = entryType(def.type);
-  if (type === 'bool') return <Switch bare on={value === '1'} label={label} onChange={put} />;
-  if (type === 'enum' && def.enumValues)
+  if (type === 'bool' && inherited === undefined)
+    return <Switch bare on={value === '1'} label={label} onChange={put} />;
+  const choices = type === 'bool' ? ['1', '0'] : type === 'enum' ? def.enumValues : null;
+  if (choices)
     return (
       <select aria-label={label} value={value} onChange={(e) => put(e.target.value)}>
-        {def.enumValues.map((v) => (
+        {inherited !== undefined && <option value="nil">{readable(def, 'nil', inherited)}</option>}
+        {choices.map((v) => (
           <option key={v} value={v}>
-            {choiceLabel(def, v)}
+            {readable(def, v)}
           </option>
         ))}
       </select>
@@ -39,7 +42,16 @@ export function Control({ k, where }: { k: string; where?: Where }) {
     const step =
       type === 'int' ? 1 : (STEPS.find(([p]) => p.test(k))?.[1] ?? (type === 'percent' ? 5 : 0.1));
     const unit = def.sidetext.replace(/^(.*) or %$/, '$1');
-    return <NumberField value={value} unit={unit} step={step} label={label} onCommit={put} />;
+    return (
+      <NumberField
+        value={value === 'nil' ? '' : value}
+        fallback={inherited}
+        unit={unit}
+        step={step}
+        label={label}
+        onCommit={(v) => put(v || 'nil')}
+      />
+    );
   }
   if (def.multiline || value.includes('\n') || /gcode$/.test(k))
     return (
@@ -70,8 +82,7 @@ export function Field({ k, where, open }: { k: string; where?: Where; open?: boo
   const def = schema.options[k];
   const w = where ?? { kind: kindOf(def) };
   const [about, setAbout] = useState(open ?? false);
-  const { changed, before } = valueAt(schema, catalog, project, k, w);
-  const type = entryType(def.type);
+  const { changed, before, inherited } = valueAt(schema, catalog, project, k, w);
   return (
     <div
       className={`field${changed ? ' changed' : ''}${def.multiline || /gcode$/.test(k) ? ' tall' : ''}`}
@@ -84,7 +95,7 @@ export function Field({ k, where, open }: { k: string; where?: Where; open?: boo
         <button
           type="button"
           className="reset"
-          title={`Back to ${type === 'enum' ? choiceLabel(def, before) : type === 'bool' ? (before === '1' ? 'on' : 'off') : before || 'empty'}`}
+          title={`Back to ${readable(def, before, inherited) || 'empty'}`}
           aria-label={`Reset ${labelOf(k, def)}`}
           onClick={() => reset([k], w)}
         >

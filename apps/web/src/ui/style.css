@@ -477,8 +477,9 @@ textarea {
   background: var(--well);
 }
 
-input[type="search"]::placeholder {
+input::placeholder {
   color: var(--soft);
+  opacity: 1;
 }
 
 input[type="search"]::-webkit-search-cancel-button {

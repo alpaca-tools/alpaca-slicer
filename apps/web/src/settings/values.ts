@@ -8,6 +8,7 @@ const LISTS = new Set<OptionType>([
   'percents',
   'floatsOrPercents',
   'strings',
+  'enums',
   'points',
 ]);
 export const isList = (type: OptionType | undefined) => !!type && LISTS.has(type);
@@ -91,35 +92,8 @@ export function defaultOf(def: OptionDef): ConfigValue {
 const text = (v: unknown): string =>
   v === null || v === undefined ? '' : typeof v === 'boolean' ? (v ? '1' : '0') : String(v);
 
-const yes = (s: string) => /^(1|true)$/i.test(s);
-const no = (s: string) => /^(0|false)$/i.test(s);
-const zigzag = (s: string) => (s === 'zig-zag' ? 'rectilinear' : s);
-
-/** Spellings of Bambu Studio and older Orca versions that Orca 2.5 reads as something else. */
-const LEGACY: Record<string, (s: string) => string> = {
-  timelapse_type: (s) => (s === '2' ? '0' : s),
-  support_type: (s) =>
-    ({ normal: 'normal(manual)', tree: 'tree(manual)', 'hybrid(auto)': 'tree(auto)' })[s] ?? s,
-  support_base_pattern: (s) => (s === 'none' ? 'hollow' : s),
-  tree_support_wall_count: (s) => (s === '-1' ? '0' : s),
-  overhang_fan_threshold: (s) => (s === '5%' ? '10%' : s),
-  enable_arc_fitting: (s) => (yes(s) ? 'enabled' : no(s) ? 'disabled' : s),
-  ensure_vertical_shell_thickness: (s) => {
-    if (s === 'enabled' || s === '1') return 'ensure_all';
-    return s === 'disabled' || s === 'partial' || s === '0' ? 'ensure_moderate' : s;
-  },
-  draft_shield: (s) => (s === 'limited' ? 'disabled' : s),
-  filament_map_mode: (s) => (s === 'Auto' ? 'Auto For Flush' : s),
-  sparse_infill_pattern: zigzag,
-  top_surface_pattern: zigzag,
-  bottom_surface_pattern: zigzag,
-  internal_solid_infill_pattern: zigzag,
-  ironing_pattern: zigzag,
-  support_ironing_pattern: zigzag,
-};
-
 /** Brings a value from a preset or project file into the shape the schema asks for. */
-export function shape(key: string, def: OptionDef | undefined, raw: unknown): ConfigValue {
+export function shape(def: OptionDef | undefined, raw: unknown): ConfigValue {
   let v: ConfigValue;
   if (!def) v = Array.isArray(raw) ? raw.map(text) : text(raw);
   else if (isList(def.type)) {
@@ -133,10 +107,10 @@ export function shape(key: string, def: OptionDef | undefined, raw: unknown): Co
     const sign = (s: string) => (/^[\d.]+$/.test(s) ? `${s}%` : s);
     v = Array.isArray(v) ? v.map(sign) : sign(v);
   }
-  const legacy = LEGACY[key];
-  if (legacy) v = Array.isArray(v) ? v.map(legacy) : legacy(v);
-  if (def?.type === 'enum' && def.enumValues?.length && !Array.isArray(v)) {
-    if (!def.enumValues.includes(v)) v = def.default;
+  if (def && entryType(def.type) === 'enum' && def.enumValues?.length) {
+    const known = new Set([...def.enumValues, ...(def.nullable ? ['nil'] : [])]);
+    const fit = (s: string) => (known.has(s) ? s : def.default);
+    v = Array.isArray(v) ? v.map(fit) : fit(v);
   }
   return v;
 }

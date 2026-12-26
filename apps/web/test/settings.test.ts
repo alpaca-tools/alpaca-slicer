@@ -64,9 +64,20 @@ describe('values', () => {
     expect(() => parseInput(def({ min: 1 }), 0)).toThrow('Test must be at least 1.');
   });
 
-  it('translates older spellings', () => {
+  it('replaces choices that Orca does not have', () => {
     const pattern = def({ type: 'enum', enumValues: ['rectilinear', 'grid'], default: 'grid' });
-    expect(shape('sparse_infill_pattern', pattern, 'zig-zag')).toBe('rectilinear');
-    expect(shape('sparse_infill_pattern', pattern, 'unknown')).toBe('grid');
+    expect(shape(pattern, 'rectilinear')).toBe('rectilinear');
+    expect(shape(pattern, 'unknown')).toBe('grid');
+    const lift = def({
+      type: 'enums',
+      enumValues: ['Slope Lift', 'Spiral Lift'],
+      default: 'Slope Lift',
+      nullable: true,
+    });
+    expect(shape(lift, ['nil', 'Spiral Lift', 'unknown'])).toEqual([
+      'nil',
+      'Spiral Lift',
+      'Slope Lift',
+    ]);
   });
 });

@@ -6,5 +6,9 @@
     "engine-mt.tar.gz": "89102409d4895103210b70c2f31e115f4f8551e2bb7eea1d7607344624a5e92c",
     "engine-st.tar.gz": "d8ad07ad01491f1742bff308160643278625772b6bee44bfa5ab03ae18f391a8",
     "profiles.tar.gz": "bbc566124c70cfa43adadbb8ce06dda00ba98efda8092a90ba55fdd2c8c836d7"
+  },
+  "filamentIds": {
+    "url": "https://raw.githubusercontent.com/OrcaSlicer/OrcaSlicer/40ecc66f78ed72dc368e0c1ebe40d77f00cc8a19/resources/printers/bambu_filament_ids.json",
+    "sha256": "9793a1298e220a986ef08146ea20d194c512af2277ee1a1eddc07011ee109c19"
   }
 }

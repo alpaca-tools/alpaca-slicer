@@ -54,13 +54,13 @@ function Dialog() {
     })),
     ...keys.map((k) => {
       const def = schema.options[k];
-      const { value } = valueAt(schema, catalog, project, k, { kind: kindOf(def) });
+      const v = valueAt(schema, catalog, project, k, { kind: kindOf(def) });
       return {
         id: k,
         label: labelOf(k, def),
         side: (
           <small>
-            {placeOf(k)} <b>{readable(def, value).slice(0, 28)}</b>
+            {placeOf(k)} <b>{readable(def, v.value, v.inherited).slice(0, 28)}</b>
           </small>
         ),
         run: () => setSetting(k),

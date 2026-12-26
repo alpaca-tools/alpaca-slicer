@@ -5,7 +5,7 @@ import type { Catalog, PresetKind } from './catalog.ts';
 import { PAGES } from './layout.ts';
 import { matters } from './relevance.ts';
 import { type Choice, layerOf, resolve } from './resolve.ts';
-import { at, defaultOf, entryType, isList, list, same } from './values.ts';
+import { at, defaultOf, entryType, isList, list, parseInput, same } from './values.ts';
 
 export interface Where {
   kind: 'process' | 'printer' | 'filament' | 'object';
@@ -68,7 +68,26 @@ export interface Value {
   /** What it would be without the change here. */
   before: string;
   changed: boolean;
+  /** For what a filament may leave to the printer or process (`nil`): the value from there. */
+  inherited?: string;
 }
+
+/** Where a filament setting gets its value from as long as the filament has none of its own. */
+function outerKey(schema: Schema, key: string): string | null {
+  const def = schema.options[key];
+  if (!def?.nullable || !key.startsWith('filament_')) return null;
+  const outer = key.slice('filament_'.length);
+  return schema.options[outer] ? outer : null;
+}
+
+/** Orca's spelling for agents, who know a value left open as "default". */
+export const spoken = (value: string): string => (value === 'nil' ? 'default' : value);
+
+/** What a person or agent typed, in Orca's spelling. */
+export const parseSetting = (schema: Schema, key: string, input: string | number | boolean) =>
+  outerKey(schema, key) && /^\s*(nil|default)\s*$/i.test(String(input))
+    ? 'nil'
+    : parseInput(schema.options[key], input);
 
 const show = (def: OptionDef, v: Config[string] | undefined): string => {
   const value = v ?? defaultOf(def);
@@ -94,7 +113,15 @@ export function valueAt(
   const choice = choiceAt(project, where);
   const before = show(def, layerOf(catalog, PRESET_KIND[where.kind], choice)[key]);
   const own = choice.changes[key];
-  return { value: own === undefined ? before : show(def, own), before, changed: own !== undefined };
+  const outer = outerKey(schema, key);
+  return {
+    value: own === undefined ? before : show(def, own),
+    before,
+    changed: own !== undefined,
+    ...(outer
+      ? { inherited: show(schema.options[outer], configOf(schema, catalog, project)[outer]) }
+      : {}),
+  };
 }
 
 /** Sets (or, with null, resets) one setting. A value equal to the preset's is no change. */
@@ -231,10 +258,10 @@ export function choiceLabel(def: OptionDef, value: string): string {
   return (i >= 0 && def.enumLabels?.[i]) || value;
 }
 
-/** For reading: "On", "Gyroid", "0.2 mm". */
-export function readable(def: OptionDef, value: string): string {
+/** For reading: "On", "Gyroid", "0.2 mm", "Default (0.8 mm)". */
+export function readable(def: OptionDef, value: string, inherited?: string): string {
   const type = entryType(def.type);
-  if (value === 'nil') return 'as the printer';
+  if (value === 'nil') return inherited ? `Default (${readable(def, inherited)})` : 'Default';
   if (type === 'bool') return value === '1' ? 'On' : 'Off';
   if (type === 'enum') return choiceLabel(def, value);
   if (/percent/i.test(type) && value.endsWith('%')) return value.replace('%', ' %');

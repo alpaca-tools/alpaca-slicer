@@ -107,23 +107,27 @@ interface NumberProps {
   unit?: string;
   step?: number;
   label: string;
+  /** What counts as long as the field is empty. */
+  fallback?: string;
   onCommit(value: string): void;
 }
 
 /** Takes numbers and percentages. Arrow keys step, Enter and leaving the field apply. */
-export function NumberField({ value, unit, step = 1, label, onCommit }: NumberProps) {
+export function NumberField({ value, unit, step = 1, label, fallback, onCommit }: NumberProps) {
   const [draft, setDraft] = useState<string | null>(null);
-  const percent = value.endsWith('%');
+  const percent = (value || fallback || '').endsWith('%');
   const shown = draft ?? value.replace('%', '');
+  const hint = fallback?.replace('%', '');
   const apply = (text: string) => {
     setDraft(null);
     const t = text.trim();
+    if (!t && fallback !== undefined && value) onCommit('');
     if (!t) return;
     const next = percent && !t.endsWith('%') ? `${t}%` : t;
     if (next !== value) onCommit(next);
   };
   const bump = (by: number) => {
-    const n = Number.parseFloat(shown.replace(',', '.'));
+    const n = Number.parseFloat((shown || hint || '').replace(',', '.'));
     if (!Number.isFinite(n)) return;
     apply(String(Number((n + by).toFixed(4))));
   };
@@ -144,7 +148,8 @@ export function NumberField({ value, unit, step = 1, label, onCommit }: NumberPr
         inputMode="decimal"
         aria-label={label}
         value={shown}
-        style={{ width: `${Math.max(3, shown.length) + 0.6}ch` }}
+        placeholder={hint}
+        style={{ width: `${Math.max(3, (shown || hint || '').length) + 0.6}ch` }}
         onChange={(e) => setDraft(e.target.value)}
         onFocus={(e) => e.target.select()}
         onBlur={(e) => draft !== null && apply(e.target.value)}
