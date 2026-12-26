@@ -161,6 +161,43 @@ test('starts a print only when a person has looked and clicked', async ({ page, 
   await expect(run(page, 'start_print', { printer: 'a1' })).rejects.toThrow(/isn’t set up/);
 });
 
+test('asks about one print at a time', async ({ page, bench }) => {
+  await start(page);
+  await open(page, cube());
+  const first = run(page, 'start_print', { printer: 'lan' });
+  const second = run(page, 'start_print', { printer: 'lan' });
+  await expect(second).rejects.toThrow('Another print still waits');
+  await page.getByRole('button', { name: 'Start printing' }).click();
+  expect(await first).toMatchObject({ started: true, printer: 'lan' });
+  expect(bench.jobs).toHaveLength(1);
+  // And the next one after it.
+  const third = run(page, 'start_print', { printer: 'lan' });
+  await page.getByRole('dialog', { name: 'Print on lan?' }).waitFor();
+  await page.keyboard.press('Escape');
+  expect(await third).toMatchObject({ started: false });
+  expect(bench.jobs).toHaveLength(1);
+});
+
+test('saves two plates that are wanted at once', async ({ page, bench }) => {
+  await start(page);
+  await open(page, cube());
+  await run(page, 'add_shape', { shape: 'box', size_mm: [30, 30, 5] });
+  await run(page, 'move_to_plate', { number: 2 });
+  const saved = await Promise.all(
+    [2, 1, 2].map((plate) => run(page, 'save_to_printer', { printer: 'a1', plate })),
+  );
+  expect(saved.map((s) => s.saved)).toEqual([
+    'cube-plate-2.gcode.3mf',
+    'cube-plate-1.gcode.3mf',
+    'cube-plate-2.gcode.3mf',
+  ]);
+  const layers = [1, 2].map((n) => {
+    const gcode = gcodeIn(bench.cards.get(`a1: cube-plate-${n}.gcode.3mf`)!);
+    return /; total layer number: (\d+)/.exec(gcode)?.[1];
+  });
+  expect(layers).toEqual(['100', '25']);
+});
+
 test('knows what is loaded', async ({ page }) => {
   await start(page);
   await open(page, cube());

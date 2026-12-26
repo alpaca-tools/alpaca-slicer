@@ -4,7 +4,7 @@ import { openBytes, openExample, removePlate, showPlate, undo } from '../command
 import { act, command, commands, execute } from '../commands/registry.ts';
 import { app, itemsOn, set, useApp } from '../project/store.ts';
 import { mountViewer, unmountViewer, viewer } from '../viewer/viewer.ts';
-import { About } from './About.tsx';
+import { About, GitHub } from './About.tsx';
 import { isMac, Keys, useKey } from './bits.tsx';
 import { cutKey } from './CutBar.tsx';
 import { LayerSlider, ViewSwitch } from './Layers.tsx';
@@ -305,6 +305,7 @@ export function App() {
               <button type="button" className="plain search" onClick={() => set({ palette: true })}>
                 Search <Keys keys="mod+k" />
               </button>
+              <GitHub />
             </div>
           </header>
           <LayerSlider />
@@ -323,15 +324,15 @@ export function App() {
             {!here && <About />}
             {here && (
               <div className="side">
-                <button
-                  type="button"
-                  className="plain"
-                  onClick={() =>
-                    set((s) => ({ panel: s.panel ? null : 'settings', settingsQuery: '' }))
-                  }
-                >
-                  All settings
-                </button>
+                {!beside && (
+                  <button
+                    type="button"
+                    className="plain"
+                    onClick={() => set({ panel: 'settings', settingsQuery: '' })}
+                  >
+                    All settings
+                  </button>
+                )}
                 <Actions />
               </div>
             )}

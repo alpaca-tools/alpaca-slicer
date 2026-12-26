@@ -12,6 +12,7 @@ import {
   type Where,
 } from '../settings/edit.ts';
 import { PAGES } from '../settings/layout.ts';
+import { inBrowser } from '../storage.ts';
 import { Options, Pop } from './bits.tsx';
 import { Field } from './Field.tsx';
 import { useSetup } from './use.ts';
@@ -57,6 +58,12 @@ function SavePreset(preset: { kind: 'quality' | 'filament' | 'printer'; filament
   );
 }
 
+/** Whoever does it with the keyboard goes on at the button that opened it. */
+const close = (e?: { detail: number }) => {
+  set({ panel: null, settingsQuery: '' });
+  if (!e?.detail) setTimeout(() => document.querySelector<HTMLElement>('.side > .plain')?.focus());
+};
+
 export function Settings() {
   const open = useApp((s) => s.panel === 'settings');
   return open ? <Panel /> : null;
@@ -67,14 +74,14 @@ function Panel() {
   const query = useApp((s) => s.settingsQuery);
   const search = useDeferredValue(query);
   const [level, setLevel] = useState<Level>(
-    () => (localStorage.getItem('alpaca-level') as Level) ?? 'simple',
+    () => (inBrowser.getItem('alpaca-level') as Level) ?? 'simple',
   );
   const [kind, setKind] = useState<keyof typeof KINDS>('print');
   const [title, setTitle] = useState('Quality');
   const [slot, setSlot] = useState(0);
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => input.current?.focus(), []);
-  useEffect(() => localStorage.setItem('alpaca-level', level), [level]);
+  useEffect(() => inBrowser.setItem('alpaca-level', level), [level]);
 
   const visible = (k: string) => {
     const def = schema.options[k];
@@ -149,15 +156,11 @@ function Panel() {
           onKeyDown={(e) => {
             if (e.key !== 'Escape') return;
             e.stopPropagation();
-            set(query ? { settingsQuery: '' } : { panel: null });
+            if (query) set({ settingsQuery: '' });
+            else close();
           }}
         />
-        <button
-          type="button"
-          className="icon"
-          aria-label="Close settings"
-          onClick={() => set({ panel: null, settingsQuery: '' })}
-        >
+        <button type="button" className="icon" aria-label="Close settings" onClick={close}>
           ×
         </button>
       </header>
@@ -208,11 +211,22 @@ function Panel() {
           options={[
             { id: 'simple', label: 'Basics' },
             { id: 'advanced', label: 'More' },
-            { id: 'expert', label: 'Everything' },
+            { id: 'expert', label: 'All' },
           ]}
           onChange={(id) => setLevel(id as Level)}
         />
         <SavePreset kind={PRESETS[kind]} filament={slot + 1} />
+        <button
+          type="button"
+          className="icon fold"
+          title="Fold away"
+          aria-label="Fold the settings away"
+          onClick={close}
+        >
+          <svg viewBox="0 0 20 20" width={20} height={20} aria-hidden="true">
+            <path d="m7.5 4 6 6-6 6" />
+          </svg>
+        </button>
       </footer>
     </aside>
   );

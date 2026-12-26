@@ -140,7 +140,7 @@ export async function agentRoutes(
     }
     case 'POST call': {
       need(program);
-      const { name, input, outside, local } = await objectOf(req);
+      const { name, input, outside, local, knows } = await objectOf(req);
       const gone = new AbortController();
       res.on('close', () => gone.abort());
       const line = startLines(res);
@@ -151,6 +151,7 @@ export async function agentRoutes(
             input: (input ?? {}) as Record<string, unknown>,
             outside: outside === true,
             local: local === true,
+            ...(typeof knows === 'string' ? { knows } : {}),
           },
           { progress: (percent) => line({ percent }), signal: gone.signal },
         )

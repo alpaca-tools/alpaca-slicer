@@ -32,6 +32,8 @@ mkdirSync(dist);
 writeFileSync(join(dist, 'index.html'), '<html><head><title>x</title></head></html>');
 writeFileSync(join(dist, 'app.js'), 'let a;');
 writeFileSync(join(dist, 'live-worker-Ab_1-2.js'), 'let b;');
+mkdirSync(join(dist, 'assets'));
+writeFileSync(join(dist, 'assets/worker-Ab_1-2.js'), 'let c;');
 writeFileSync(join(dir, 'secret.txt'), 'no');
 
 let server: Server;
@@ -109,6 +111,14 @@ describe('who may use it', () => {
     );
     for (const path of ['/../secret.txt', '/%2e%2e/secret.txt', '/..%2fsecret.txt', '/x.js', '/%'])
       expect((await ask(path)).status, path).toBeGreaterThanOrEqual(400);
+  });
+
+  it('has browsers keep what never changes, and ask about the rest', async () => {
+    const keeps = async (path: string) => (await ask(path)).headers['cache-control'];
+    expect(await keeps('/assets/worker-Ab_1-2.js')).toMatch(/max-age=31536000, immutable$/);
+    expect(await keeps('/app.js')).toBe('no-cache');
+    for (const path of ['/', '/index.html', '/assets/none.js', '/api/setup'])
+      expect(await keeps(path), path).toBe('no-store');
   });
 
   it('lets nothing on the page run text as code, except in the worker that has to', async () => {

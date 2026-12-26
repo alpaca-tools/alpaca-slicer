@@ -1,7 +1,18 @@
 import { readFileSync } from 'node:fs';
 import { expect } from '@playwright/test';
 import { strFromU8, unzipSync } from 'fflate';
-import { cube, house, open, run, sliced, start, still, table, test } from './helpers.ts';
+import {
+  cube,
+  difference,
+  house,
+  open,
+  run,
+  sliced,
+  start,
+  still,
+  table,
+  test,
+} from './helpers.ts';
 
 test('opens a file, slices it with threads and saves it for the printer', async ({ page }) => {
   await start(page);
@@ -52,6 +63,26 @@ test('opens a menu at the choice, ready to type', async ({ page }) => {
   await expect(word).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(word).toBeFocused();
+});
+
+test('opens all settings and folds them away again', async ({ page }) => {
+  await start(page);
+  const source = page.getByRole('link', { name: 'Source code on GitHub' });
+  await expect(source).toHaveAttribute('href', 'https://github.com/alpaca-tools/alpaca-slicer');
+  await open(page, cube());
+  const all = page.getByRole('button', { name: 'All settings' });
+  const panel = page.locator('.settings');
+  const fold = page.getByRole('button', { name: 'Fold the settings away' });
+  await all.click();
+  await expect(panel).toBeVisible();
+  await expect(all).toBeHidden();
+  await fold.click();
+  await expect(panel).toBeHidden();
+  // Whoever uses the keyboard comes back to where they were.
+  await all.press('Enter');
+  await fold.press('Enter');
+  await expect(panel).toBeHidden();
+  await expect(all).toBeFocused();
 });
 
 test('has an example for those without a file', async ({ page }) => {
@@ -222,6 +253,59 @@ test('makes a spot stronger with a click', async ({ page }) => {
   expect(strong.filament_g).toBeGreaterThan(plain.filament_g * 1.03);
 });
 
+test('takes along what is in an object when it moves or grows', async ({ page }) => {
+  await start(page);
+  await open(page, cube());
+  await run(page, 'strengthen', { center_mm: [124, 119, 14], size_mm: 10 });
+  await run(page, 'add_part', { type: 'negative', size_mm: [4, 4, 30], center_mm: [133, 128, 10] });
+  type Part = { name: string; center_mm: number[]; size_mm: number[] };
+  const parts = async (): Promise<Part[]> =>
+    (await run(page, 'get_project')).plates[0].objects[0].parts;
+  /** How far the areas are from the middle of the cube, in cubes. */
+  const inside = async () => {
+    const [body, ...areas] = await parts();
+    return areas.map((a) =>
+      a.center_mm.map((v, i) => Number(((v - body.center_mm[i]) / body.size_mm[i]).toFixed(2))),
+    );
+  };
+  const before = await inside();
+  await run(page, 'select_objects', { objects: ['cube'] });
+  await still(page);
+
+  // What shows while it is dragged is what is there afterwards.
+  const picture = () => page.screenshot({ clip: { x: 240, y: 80, width: 800, height: 500 } });
+  const at = await picture();
+  await page.mouse.move(700, 380);
+  await page.mouse.down();
+  await page.mouse.move(760, 400, { steps: 6 });
+  await still(page);
+  const dragged = await picture();
+  await page.mouse.up();
+  await still(page);
+  expect(await difference(page, at, dragged)).toBeGreaterThan(0.02);
+  expect(await difference(page, dragged, await picture())).toBeLessThan(0.002);
+  expect(await inside()).toEqual(before);
+
+  // The same for the cube as a part of the object, with the dots on its sides.
+  await page.getByRole('button', { name: '…' }).click();
+  await page.locator('.options').getByRole('button', { name: 'cube' }).click();
+  await expect(page.getByRole('toolbar', { name: 'Selected part' })).toBeVisible();
+  const dot = (await page.getByRole('button', { name: 'Top', exact: true }).boundingBox())!;
+  const [x, y] = [dot.x + dot.width / 2, dot.y + dot.height / 2];
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x, y - 40, { steps: 5 });
+  await still(page);
+  const grown = await picture();
+  await page.mouse.up();
+  await still(page);
+  expect(await difference(page, grown, await picture())).toBeLessThan(0.002);
+  const [body, spot] = await parts();
+  expect(body.size_mm[2]).toBeGreaterThan(21);
+  expect(spot.size_mm[2]).toBeCloseTo(body.size_mm[2] / 2, 1);
+  expect(await inside()).toEqual(before);
+});
+
 test('cuts an object in two with the mouse', async ({ page }) => {
   await start(page);
   await open(page, cube());
@@ -384,6 +468,22 @@ test.describe('without a service worker', () => {
     // The exact one also knows how long it takes.
     await expect(page.getByRole('button', { name: /^Support .* min$/ })).toBeVisible();
   });
+});
+
+test('works where the browser may not keep anything', async ({ page }) => {
+  await page.addInitScript(() => {
+    const no = () => {
+      throw new DOMException('Access is denied for this document.', 'SecurityError');
+    };
+    for (const kind of ['localStorage', 'sessionStorage', 'indexedDB', 'caches'])
+      Object.defineProperty(window, kind, { get: no });
+    navigator.serviceWorker.register = async () => no();
+  });
+  await start(page);
+  await open(page, cube());
+  await run(page, 'change_settings', { settings: { wall_loops: 4 } });
+  await sliced(page);
+  await expect(page.getByRole('button', { name: '4 walls' })).toBeVisible();
 });
 
 test('offers its commands to agents', async ({ page }) => {

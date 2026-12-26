@@ -56,12 +56,16 @@ export function frameOf(item: Item, part: Part): Frame {
   };
 }
 
-/** The part with another middle or size, or turned around its middle. */
-export function reframed(
-  item: Item,
-  part: Part,
-  to: { center?: Vec3; size?: Vec3; turn?: Quat },
-): Part {
+export interface Reframe {
+  center?: Vec3;
+  size?: Vec3;
+  /** Around its middle. */
+  turn?: Quat;
+}
+
+/** The part with another middle or size, or turned. */
+export function reframed(item: Item, part: Part, to: Reframe): Part {
+  if (!to.center && !to.size && !to.turn) return part;
   const frame = frameOf(item, part);
   let w = partOnPlate(item, part);
   if (to.size) {

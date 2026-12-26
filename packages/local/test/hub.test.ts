@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Agents, type Page } from '../src/agents.ts';
 import { derive, openHome } from '../src/home.ts';
-import { askForPort, Hub, isOurs, listen } from '../src/hub.ts';
+import { askForPort, Hub, isOurs, listen, takePort } from '../src/hub.ts';
 import { createApp } from '../src/server.ts';
 import type { Order } from '../src/types.ts';
 import { KEY, testDoors } from './doors.ts';
@@ -60,16 +60,16 @@ function start(key = KEY) {
 }
 
 /** A page that answers each call with what it got. */
-function answering(agents: Agents) {
+function answering(agents: Agents, id = 'a-page-1') {
   const orders: Order[] = [];
   const page: Page = {
-    id: 'a-page-1',
+    id,
     address: `http://127.0.0.1:${port}`,
     site: false,
     tell(order) {
       orders.push(order);
       const { call } = order;
-      if (call?.name === 'echo')
+      if (call?.name === 'echo' || call?.name === 'get_project')
         queueMicrotask(() => {
           agents.answer(call.id, { percent: 30 });
           agents.answer(call.id, { result: call.input });
@@ -94,7 +94,10 @@ describe('several programs', () => {
     );
     const progress = vi.fn();
     const wish = { name: 'echo', input: { a: [1, 'ä'] } };
-    expect(await second.hub.call(wish, { progress })).toEqual({ result: { a: [1, 'ä'] } });
+    expect(await second.hub.call(wish, { progress })).toEqual({
+      result: { a: [1, 'ä'] },
+      page: 'a-page-1',
+    });
     expect(progress).toHaveBeenCalledWith(30);
     await expect(second.hub.call({ name: 'fail', input: {} })).rejects.toThrow('It broke.');
 
@@ -121,7 +124,41 @@ describe('several programs', () => {
     const { orders } = answering(second.own.agents);
     // Who is there comes along.
     await vi.waitFor(() => expect(orders.at(-1)).toEqual({ who: ['Claude Code'], here: true }));
-    expect(await second.hub.call({ name: 'echo', input: { b: 2 } })).toEqual({ result: { b: 2 } });
+    expect(await second.hub.call({ name: 'echo', input: { b: 2 } })).toMatchObject({
+      result: { b: 2 },
+    });
+  });
+
+  it('each know which page their agent has seen', async () => {
+    const [first, second] = [start(), start()];
+    await first.hub.ready();
+    await second.hub.ready();
+    const { agents } = first.own;
+    const { leave } = answering(agents);
+    const wish = { name: 'echo', input: {} };
+    expect((await second.hub.call(wish)).page).toBe('a-page-1');
+    // Its user goes on in another tab.
+    answering(agents, 'a-page-2');
+    leave();
+    agents.choose('a-page-2');
+    await expect(second.hub.call(wish)).rejects.toThrow('look at it with get_project');
+    await expect(second.hub.call(wish)).rejects.toThrow('look at it with get_project');
+    // The first one's agent has seen none so far, so there is nothing it could take for another.
+    expect((await first.hub.call(wish)).page).toBe('a-page-2');
+    await second.hub.call({ name: 'get_project', input: {} });
+    expect((await second.hub.call(wish)).page).toBe('a-page-2');
+  });
+
+  it('say so when the one with the port ends while it works', async () => {
+    const [first, second] = [start(), start()];
+    await first.hub.ready();
+    await second.hub.ready();
+    const { orders } = answering(first.own.agents);
+    const call = second.hub.call({ name: 'wait', input: {} });
+    call.catch(() => {});
+    await vi.waitFor(() => expect(orders.at(-1)!.call?.name).toBe('wait'));
+    first.end();
+    await expect(call).rejects.toThrow('Look at the project before you go on.');
   });
 
   it('leave the port to the app that the user starts, and use it from then on', async () => {
@@ -135,11 +172,37 @@ describe('several programs', () => {
     await vi.waitFor(async () => expect(await listen(app, port)).toBe(true), 3000);
     const { orders } = answering(agents);
     await vi.waitFor(() => expect(orders.at(-1)).toEqual({ who: ['Claude'], here: true }), 4000);
-    expect(await program.hub.call({ name: 'echo', input: {} })).toEqual({ result: {} });
+    expect(await program.hub.call({ name: 'echo', input: {} })).toMatchObject({ result: {} });
   });
+
+  it('all make room for the app, however many there are', async () => {
+    const programs = Array.from({ length: 6 }, () => start());
+    for (const { hub } of programs) {
+      hub.greet('Claude');
+      await hub.ready();
+    }
+    const agents = new Agents({ show() {} });
+    const app = createApp(world, testDoors({ agents }));
+    servers.add(app);
+    expect(await takePort(app, port, KEY)).toBe(true);
+    const { orders } = answering(agents);
+    await vi.waitFor(() => expect(orders.at(-1)).toEqual({ who: ['Claude'], here: true }), 4000);
+    // A second app finds the first.
+    const other = createApp(world, testDoors({ agents: new Agents({ show() {} }) }));
+    expect(await takePort(other, port, KEY)).toBe(false);
+  }, 15_000);
 });
 
 describe('a port with a stranger', () => {
+  it('is not for the app that the user starts either', async () => {
+    const stranger = createServer((_, res) => res.end('hello'));
+    servers.add(stranger);
+    await listen(stranger, port);
+    await expect(takePort(createServer(), port, KEY)).rejects.toThrow(
+      `Another program uses port ${port}. Try npm start -- --port ${port + 1}.`,
+    );
+  });
+
   it('is not trusted, and the program works from another one', async () => {
     // It says yes to everything, and repeats what it is told.
     const heard: string[] = [];
@@ -155,7 +218,9 @@ describe('a port with a stranger', () => {
     expect(program.hub.address).toMatch(/^http:\/\/localhost:\d+$/);
     expect(program.hub.address).not.toBe(`http://localhost:${port}`);
     answering(program.own.agents);
-    expect(await program.hub.call({ name: 'echo', input: { c: 3 } })).toEqual({ result: { c: 3 } });
+    expect(await program.hub.call({ name: 'echo', input: { c: 3 } })).toMatchObject({
+      result: { c: 3 },
+    });
     // All it has learned is that someone asked.
     for (const line of heard) expect(line).toMatch(/^\/api\/agent\/hello\/[\w-]{24} /);
     expect(heard.join()).not.toContain('x-alpaca-key');
@@ -166,6 +231,28 @@ describe('a port with a stranger', () => {
     await other.hub.ready();
     expect(await isOurs(port, KEY)).toBe(false);
     expect(await askForPort(port, KEY)).toBe(false);
+  });
+
+  it('can’t be had when nothing may listen, and the agent hears why', async () => {
+    const refused = Object.assign(new Error('listen ENETDOWN'), { code: 'ENETDOWN' });
+    let down = true;
+    const hub: Hub = new Hub(port, KEY, () => {
+      const agents = new Agents({ show() {} });
+      const server = createApp(world, testDoors({ agents }));
+      servers.add(server);
+      if (down)
+        vi.spyOn(server, 'listen').mockImplementation(() => {
+          server.emit('error', refused);
+          return server;
+        });
+      return { agents, server };
+    });
+    hub.greet('Claude');
+    await expect(hub.call({ name: 'echo', input: {} })).rejects.toThrow('listen ENETDOWN');
+    // The next call tries again.
+    down = false;
+    await hub.ready();
+    expect(await isOurs(port, KEY)).toBe(true);
   });
 });
 

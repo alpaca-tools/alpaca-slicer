@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { Agents } from './agents.ts';
 import { openHome } from './home.ts';
-import { askForPort, isOurs, listen } from './hub.ts';
+import { takePort } from './hub.ts';
 import { printersFile, readPrinters } from './printers.ts';
 import { createApp } from './server.ts';
 import { PORT } from './site.ts';
@@ -61,23 +61,11 @@ const app = createApp(
   doorsOf(home, agents, () => false),
 );
 
-/** The program that brings agents may have the port. It serves the website's version, so it leaves. */
-async function takePort(): Promise<boolean> {
-  if (await listen(app, port)) return true;
-  if (!(await isOurs(port, home.key))) {
-    console.error(`Another program uses port ${port}. Try npm start -- --port ${port + 1}.`);
-    process.exit(1);
-  }
-  if (!(await askForPort(port, home.key))) return false;
-  const until = Date.now() + 3000;
-  while (Date.now() < until) {
-    if (await listen(app, port)) return true;
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
-  return false;
-}
-
-if (await takePort()) {
+const runs = await takePort(app, port, home.key).catch((e: Error) => {
+  console.error(e.message);
+  process.exit(1);
+});
+if (runs) {
   let printers: string;
   try {
     printers = readPrinters()

@@ -14,6 +14,8 @@ import type { Studio } from './studio.ts';
 
 /** Programs give up on a tool after three or four minutes. This says in time that it goes on. */
 const LIMIT_MS = 100_000;
+/** For what comes after slicing. Otherwise it would never get done when slicing takes that long. */
+const REST_MS = 60_000;
 
 export interface Surroundings {
   way: Way;
@@ -25,6 +27,8 @@ export interface Surroundings {
 }
 
 interface Told {
+  /** The time by which there has to be an answer. */
+  until: number;
   /** Of so many steps. */
   steps: number;
   percent(done: number, percent: number): void;
@@ -65,7 +69,7 @@ class GoesOn extends Error {
 }
 
 /** Has a page run a command. When that takes too long it goes on there, and this says so. */
-async function ask(s: Surroundings, told: Told, wish: Wish, done = 0, until = 0): Promise<any> {
+async function ask(s: Surroundings, told: Told, wish: Wish, done = 0): Promise<any> {
   let last = 0;
   const work = s.way.call(wish, {
     signal: told.signal,
@@ -76,8 +80,7 @@ async function ask(s: Surroundings, told: Told, wish: Wish, done = 0, until = 0)
   });
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<never>((_, reject) => {
-    const left = (until || Date.now() + LIMIT_MS) - Date.now();
-    timer = setTimeout(() => reject(new GoesOn(wish.name, last)), left);
+    timer = setTimeout(() => reject(new GoesOn(wish.name, last)), told.until - Date.now());
   });
   work.catch(() => {});
   try {
@@ -87,6 +90,16 @@ async function ask(s: Surroundings, told: Told, wish: Wish, done = 0, until = 0)
   } finally {
     clearTimeout(timer);
   }
+}
+
+async function slice(plate: unknown, told: Told, s: Surroundings) {
+  await ask(s, told, { name: 'slice', input: { plate } });
+  told.until = Math.max(told.until, Date.now() + REST_MS);
+}
+
+/** Takes the picture out of what `take_picture` says, for it isn't text. */
+function pictureOf({ image, type, ...rest }: any): { picture: Content; rest: object } {
+  return { picture: { type: 'image', data: image, mimeType: type }, rest };
 }
 
 const plate = {
@@ -109,9 +122,7 @@ const passOn =
 const passOnSliced =
   (name: string, more: Partial<Wish> = {}): Tool['run'] =>
   async (input, told, s) => {
-    const { format, plate } = input;
-    if (format !== 'project' && format !== 'stl')
-      await ask(s, told, { name: 'slice', input: { plate } });
+    if (input.format !== 'project' && input.format !== 'stl') await slice(input.plate, told, s);
     return passOn(name, { outside: true, ...more })(input, told, s);
   };
 
@@ -119,26 +130,33 @@ const runCommands: Tool['run'] = async ({ steps: given }, told, s) => {
   const steps = typeof given === 'string' ? JSON.parse(given) : given;
   if (!Array.isArray(steps) || !steps.length || !steps.every((t) => typeof t?.command === 'string'))
     throw new Error('Give `steps`, like [{"command": "slice", "input": {}}].');
-  const until = Date.now() + LIMIT_MS;
   told.steps = steps.length;
   const results: Array<{ command: string; result: unknown }> = [];
-  const rest = (i: number) => {
-    const left = steps.slice(i + 1).map((t) => t.command);
-    return left.length ? { not_run: left } : {};
+  const pictures: Content[] = [];
+  const end = (done: number, how: object = {}, isError = false): Said => {
+    const left = steps.slice(done).map((t) => t.command);
+    const said = say({ results, ...how, ...(left.length ? { not_run: left } : {}) }, { isError });
+    said.content.push(...pictures);
+    return said;
   };
-  for (const [i, { command, input = {} }] of steps.entries()) {
+  for (const [i, { command, input }] of steps.entries()) {
     try {
-      const wish = { name: command, input };
-      results.push({ command, result: await ask(s, told, wish, i, until) });
+      let result = await ask(s, told, { name: command, input: input ?? {} }, i);
+      // Slicing says what is wrong instead of failing.
+      if (result?.ok === false) return end(i + 1, { failed: { command, ...result } }, true);
+      if (command === 'take_picture') {
+        const { picture, rest } = pictureOf(result);
+        result = { picture: pictures.push(picture), ...rest };
+      }
+      results.push({ command, result });
     } catch (e) {
       if (told.signal?.aborted) throw e;
       const { message } = e as Error;
-      if (e instanceof GoesOn) return say({ results, goes_on: { command, message }, ...rest(i) });
-      const failed = { command, error: message };
-      return say({ results, failed, ...rest(i) }, { isError: true });
+      if (e instanceof GoesOn) return end(i + 1, { goes_on: { command, message } });
+      return end(i + 1, { failed: { command, error: message } }, true);
     }
   }
-  return say({ results });
+  return end(steps.length);
 };
 
 const TOOLS: Tool[] = [
@@ -176,7 +194,7 @@ const TOOLS: Tool[] = [
   {
     name: 'run_commands',
     title: 'Work in the slicer',
-    description: `Runs commands in the slicer, one after the other, and returns what each one says. Put all that belongs together into one call. Stops at the first one that fails. The user sees every step and can undo it. ? marks what may be left out, [] a list, {} an object, [3] three numbers. Lengths are in mm. Front, left and so on are as things stand on the plate now. When a name doesn’t explain itself, ask describe_commands first.\n\n${list.commands.join('\n')}`,
+    description: `Runs commands in the slicer, one after the other, and returns what each one says. Put all that belongs together into one call. Stops at the first one that fails. The user sees every step and can undo it. ? marks what may be left out, [] a list, {} an object, [3] three numbers. Lengths are in mm. Front, left and so on are as things stand on the plate now. When a name doesn’t explain itself, ask describe_commands first. take_picture works as a step, too.\n\n${list.commands.join('\n')}`,
     input: {
       steps: {
         type: 'array',
@@ -237,13 +255,8 @@ const TOOLS: Tool[] = [
     },
     effect: 'look',
     async run(input, told, s) {
-      const { image, type, ...rest } = await ask(s, told, { name: 'take_picture', input });
-      return {
-        content: [
-          { type: 'image', data: image, mimeType: type },
-          { type: 'text', text: JSON.stringify(rest) },
-        ],
-      };
+      const { picture, rest } = pictureOf(await ask(s, told, { name: 'take_picture', input }));
+      return { content: [picture, ...say(rest).content] };
     },
   },
   {
@@ -261,7 +274,7 @@ const TOOLS: Tool[] = [
       },
     },
     effect: 'leave',
-    run: passOnSliced('export_file'),
+    run: passOnSliced('save_file'),
   },
   {
     name: 'open_in_bambu_studio',
@@ -271,9 +284,9 @@ const TOOLS: Tool[] = [
     input: { plate },
     effect: 'leave',
     async run({ plate }, told, s) {
-      await ask(s, told, { name: 'slice', input: { plate } });
+      await slice(plate, told, s);
       const input = { format: 'gcode.3mf', plate, folder: await s.folder() };
-      const { path } = await ask(s, told, { name: 'export_file', input, outside: true });
+      const { path } = await ask(s, told, { name: 'save_file', input, outside: true });
       await s.studio!.open(path);
       return say({ opened: basename(path) });
     },
@@ -350,6 +363,20 @@ export function whoIs({ name = '', title }: { name?: string; title?: string } = 
 
 const CLIENT = 'io.modelcontextprotocol/clientInfo';
 
+/** Whether something ends by then. */
+const endsBy = (until: number, work: Promise<unknown>, signal?: AbortSignal) =>
+  new Promise<boolean>((resolve) => {
+    const end = (done: boolean) => () => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', gone);
+      resolve(done);
+    };
+    const gone = end(false);
+    const timer = setTimeout(gone, until - Date.now());
+    signal?.addEventListener('abort', gone, { once: true });
+    work.then(end(true));
+  });
+
 export function createServer(s: Surroundings, met: (who: string) => void): Server {
   const server = new Server(
     { name: 'alpaca-slicer', title: 'Alpaca Slicer', version: VERSION },
@@ -382,6 +409,9 @@ export function createServer(s: Surroundings, met: (who: string) => void): Serve
     };
   });
 
+  /** Agents may ask for several things at once. They get done one after the other, in this order. */
+  let last: Promise<unknown> = Promise.resolve();
+
   server.setRequestHandler('tools/call', async (request, ctx): Promise<Said> => {
     const { name, arguments: input = {} } = request.params;
     const tool = offered(s).find((t) => t.name === name);
@@ -389,6 +419,7 @@ export function createServer(s: Surroundings, met: (who: string) => void): Serve
     const token = ctx.mcpReq._meta?.progressToken;
     let before = -1;
     const told: Told = {
+      until: Date.now() + LIMIT_MS,
       signal: ctx.mcpReq.signal,
       steps: 1,
       opened: false,
@@ -400,12 +431,25 @@ export function createServer(s: Surroundings, met: (who: string) => void): Serve
         ctx.mcpReq.notify({ method: 'notifications/progress', params }).catch(() => {});
       },
     };
+    const turn = last;
+    let over = () => {};
+    const work = new Promise<void>((resolve) => {
+      over = resolve;
+    });
+    last = turn.then(() => work);
     let said: Said;
     try {
+      if (!(await endsBy(told.until, turn, told.signal)))
+        throw new Error(
+          'The slicer is still busy with what you asked for before. Ask for this again in a moment.',
+        );
       said = await tool.run(input, told, s);
     } catch (e) {
       said = say((e as Error).message, { isError: !(e instanceof GoesOn) });
     }
+    over();
+    // Nothing may come after the answer.
+    before = Number.POSITIVE_INFINITY;
     if (told.opened) said.content.push({ type: 'text', text: OPENED });
     return said;
   });

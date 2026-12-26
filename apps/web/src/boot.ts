@@ -1,5 +1,7 @@
 /** Loads the settings catalog, puts the last setup in place and starts the engine. */
 
+import { startParser } from './commands/objects.ts';
+import { pictures } from './commands/print.ts';
 import { offerPrinters } from './commands/send.ts';
 import { lastSetup } from './commands/settings.ts';
 import { startLive } from './engine/live.ts';
@@ -12,6 +14,8 @@ import { Catalog, type PresetBundle } from './settings/catalog.ts';
 import { firstBedType, type Setup } from './settings/resolve.ts';
 
 const DEFAULT_PRINTER = 'Bambu Lab A1 0.4 nozzle';
+/** What is only needed later loads when the page has settled. */
+const LATER_MS = 1000;
 
 async function json<T>(path: string): Promise<T> {
   const r = await fetch(`${import.meta.env.BASE_URL}${path}`);
@@ -53,6 +57,12 @@ export function startSetup(schema: Schema, catalog: Catalog): Setup {
   };
 }
 
+/** With this, a page that is open goes on working when the website gets a new version. */
+function loadRest() {
+  startParser();
+  pictures().catch(() => {});
+}
+
 export async function boot() {
   try {
     const saved = restore().catch(() => null);
@@ -75,6 +85,7 @@ export async function boot() {
     startAutosave();
     startLive();
     startSlicing();
+    setTimeout(loadRest, LATER_MS);
   } catch (e) {
     console.error(e);
     set({

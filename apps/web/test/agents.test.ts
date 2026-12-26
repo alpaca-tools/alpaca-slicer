@@ -39,11 +39,11 @@ describe('commands for agents', () => {
     const tell = (input: object) => describeCommands.run(input, { byAgent: true }) as any;
     const all = tell({}).commands.map((c: { command: string }) => c.command);
     expect(all).toContain('undo()');
-    expect(all.join()).not.toMatch(/export_file|open_model/);
-    const names = ['strengthen(object?)', 'nonsense', 'export_file'];
+    expect(all.join()).not.toMatch(/save_file|open_model/);
+    const names = ['strengthen(object?)', 'nonsense', 'save_file'];
     const { commands } = tell({ commands: names });
     expect(commands[0]).toEqual(explain(agentCommands().find((c) => c.name === 'strengthen')!));
     expect(commands[1]).toEqual({ name: 'nonsense', error: 'There is no such command.' });
-    expect(commands[2]).toEqual({ name: 'export_file', error: 'This is a tool of its own.' });
+    expect(commands[2]).toEqual({ name: 'save_file', error: 'This is a tool of its own.' });
   });
 });

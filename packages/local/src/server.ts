@@ -51,6 +51,11 @@ const TYPES: Record<string, string> = {
 
 const isLive = (file: string) => /^live-worker-[\w-]+\.js$/.test(basename(file));
 
+/** Files in there have a name for each version, so a page goes on with what it has after an update. */
+const keeping = (path: string) => ({
+  'Cache-Control': path.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache',
+});
+
 const FOLDER = 'alpaca-slicer-';
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -231,7 +236,7 @@ export function createApp(world: World, doors: Doors): Server {
       ...(isLive(url.pathname) ? LIVE : {}),
       ...(version ? { ETag: version } : {}),
       ...(answer.status === 200 && type ? { 'Content-Type': type } : {}),
-      'Cache-Control': 'no-cache',
+      ...keeping(url.pathname),
     });
     if (!answer.body || req.method === 'HEAD') return res.end();
     Readable.fromWeb(answer.body as import('node:stream/web').ReadableStream)
@@ -255,7 +260,7 @@ export function createApp(world: World, doors: Doors): Server {
       ...HEADERS,
       ...(isLive(file) ? LIVE : {}),
       ETag: version,
-      'Cache-Control': 'no-cache',
+      ...keeping(url.pathname),
     };
     if (req.headers['if-none-match'] === version) {
       res.writeHead(304, headers);

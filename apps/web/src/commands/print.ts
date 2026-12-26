@@ -5,10 +5,12 @@ import { liveSettled } from '../engine/live.ts';
 import { isFresh, printedOn, shownPreview } from '../engine/preview.ts';
 import { duration, estimate, overAir, type Summary, summarize } from '../engine/result.ts';
 import { cancelSlice, slicePlate } from '../engine/slicing.ts';
+import type { SliceResult } from '../engine/types.ts';
+import { load } from '../late.ts';
 import { isLocal } from '../local/client.ts';
 import { modelFile, projectFile } from '../project/export.ts';
 import { app, commit, itemsOn, notify, type PlateResult, set } from '../project/store.ts';
-import type { Plate } from '../project/types.ts';
+import type { Plate, Project } from '../project/types.ts';
 import { changedSettings, configOf, spoken, valueAt } from '../settings/edit.ts';
 import { nameOf } from '../settings/names.ts';
 import { describeEvents } from './layers.ts';
@@ -174,8 +176,7 @@ export const slicePlateCommand = command({
   },
   async run({ plate }, { signal }) {
     const target = plateBy(plate);
-    signal?.addEventListener('abort', cancelSlice, { once: true });
-    const result = await slicePlate(target.plate.id);
+    const result = await slicePlate(target.plate.id, signal);
     return { plate: target.number, ...describeResult(result) };
   },
 });
@@ -297,41 +298,55 @@ export function save(name: string, bytes: Uint8Array, type = 'application/octet-
 }
 
 /** Makes sure that what leaves the app is the exact result for what is on the screen. */
-export async function sliced(plate: string) {
-  const result = await slicePlate(plate);
+async function sliced(plate: string, signal?: AbortSignal): Promise<SliceResult> {
+  const result = await slicePlate(plate, signal);
   if (!result.exact) throw new Error(result.error?.message ?? 'Slicing failed.');
   return result.exact;
 }
+
+export const pictures = () => load(import('../viewer/pictures.ts'));
 
 /** As someone wants it, or after the project, with the number of the plate if there are several. */
 export function fileName(ending: string, plate?: number, wanted = '') {
   const { name, plates } = app().project;
   const own = wanted.replace(/(\.gcode)?\.(3mf|gcode|stl)$/i, '');
   const plain = (own || name).replace(/[\\/:*?"<>|\p{Cc}]+/gu, '-').replace(/^[.\s]+/, '');
+  const letters = [...plain.toWellFormed()].slice(0, 80);
+  // Disks count in bytes, and some letters take four of them.
+  while (new TextEncoder().encode(letters.join('')).length > 160) letters.pop();
   const number = !own && plate && plates.length > 1 ? `-plate-${plate}` : '';
-  return `${plain.slice(0, 80) || 'Print'}${number}.${ending}`;
+  return `${letters.join('') || 'Print'}${number}.${ending}`;
+}
+
+/** What is in a file, for those who say more about it. */
+export interface PlateFile {
+  bytes: Uint8Array;
+  result: SliceResult;
+  /** As it was sliced. It may be another one by now. */
+  project: Project;
 }
 
 /** A sliced plate the way Bambu printers and Bambu Studio take it. */
-export async function plateFile(plate: string): Promise<Uint8Array> {
-  const result = await sliced(plate);
-  const { schema, catalog, project } = loaded();
-  const { plateImages } = await import('../viewer/pictures.ts');
+export async function plateFile(plate: string, signal?: AbortSignal): Promise<PlateFile> {
+  const result = await sliced(plate, signal);
+  const { schema, catalog, project, towers } = loaded();
+  const { plateImages } = await pictures();
   const objects = itemsOn(project, plate);
   const ids = objectIds(
     objects.map((i) => i.printable),
     result.gcode,
   );
   const byItem = new Map(objects.map((o, i) => [o.id, ids[i]]));
-  return projectFile(project, schema, catalog, {
-    towers: app().towers,
+  const bytes = projectFile(project, schema, catalog, {
+    towers,
     sliced: new Map([[plate, result]]),
     images: new Map([[plate, await plateImages(project, plate, byItem)]]),
   });
+  return { bytes, result, project };
 }
 
 export const exportFile = command({
-  name: 'export_file',
+  name: 'save_file',
   title: 'Save a file',
   description:
     'Saves a file to the user’s downloads folder. “gcode.3mf” is the sliced plate for Bambu printers and Bambu Studio (the usual choice), “gcode” the plain G-code, “project” a 3MF with all plates and settings to go on working later, “stl” the models of the plate. Slices first when needed.',
@@ -341,7 +356,7 @@ export const exportFile = command({
     name: z.string().max(120).optional().describe('What to call it. Default: like the project'),
   }),
   effect: 'consequential',
-  async run({ format, plate, name: wanted }, context) {
+  async run({ format, plate, name: wanted }, { save: keep, signal }) {
     const target = plateBy(plate);
     const { schema, catalog, project } = loaded();
     const name =
@@ -351,7 +366,7 @@ export const exportFile = command({
     let bytes: Uint8Array;
     if (format === 'project') {
       if (!project.items.length) throw new Error('The project is empty.');
-      const { plateImages } = await import('../viewer/pictures.ts');
+      const { plateImages } = await pictures();
       const images = new Map(
         await Promise.all(
           project.plates.map(async (p) => [p.id, await plateImages(project, p.id)] as const),
@@ -359,9 +374,10 @@ export const exportFile = command({
       );
       bytes = projectFile(project, schema, catalog, { images, towers: app().towers });
     } else if (format === 'stl') bytes = modelFile(project, target.plate.id);
-    else if (format === 'gcode') bytes = signGcode((await sliced(target.plate.id)).gcode);
-    else bytes = await plateFile(target.plate.id);
-    const path = await context.save?.(name, bytes);
+    else if (format === 'gcode') bytes = signGcode((await sliced(target.plate.id, signal)).gcode);
+    else ({ bytes } = await plateFile(target.plate.id, signal));
+    signal?.throwIfAborted();
+    const path = await keep?.(name, bytes);
     if (!path) save(name, bytes);
     // Files that are there already keep their name, so this one may have got another.
     const saved = path?.split(/[\\/]/).at(-1) ?? name;

@@ -11,12 +11,12 @@ import type { Agents, Done, Watch, Way, Wish } from './agents.ts';
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** Listens at a port of this computer. False if it is taken. */
+/** Listens at a port of this computer. False if it is taken, or if the system keeps it for itself. */
 export const listen = (server: Server, port: number) =>
   new Promise<boolean>((resolve, reject) => {
     const failed = (e: NodeJS.ErrnoException) => {
       server.off('listening', worked);
-      if (e.code === 'EADDRINUSE') resolve(false);
+      if (['EADDRINUSE', 'EACCES', 'EPERM'].includes(e.code ?? '')) resolve(false);
       else reject(e);
     };
     const worked = () => {
@@ -80,12 +80,26 @@ export async function isOurs(port: number, key: string): Promise<boolean> {
   }
 }
 
-/** Asks the program at the port to leave it. */
+/** Asks the program at the port to leave it. False if it stays. Fails when it has just gone. */
 export const askForPort = async (port: number, key: string): Promise<boolean> =>
-  whole(await ask(port, 'POST', 'yield', { key })).then(
-    ({ ok }) => ok === true,
-    () => false,
-  );
+  (await whole(await ask(port, 'POST', 'yield', { key }))).ok === true;
+
+/**
+ * Gets the port for the app that the user starts. Programs that only bring agents leave it one after the
+ * other. False if the app runs there already.
+ */
+export async function takePort(server: Server, port: number, key: string): Promise<boolean> {
+  let strange = 0;
+  for (let round = 0; round < 50; round++) {
+    if (await listen(server, port)) return true;
+    if (await isOurs(port, key)) {
+      if ((await askForPort(port, key).catch(() => null)) === false) return false;
+    } else if (++strange > 3)
+      throw new Error(`Another program uses port ${port}. Try npm start -- --port ${port + 1}.`);
+    await pause(100);
+  }
+  throw new Error(`Port ${port} doesn’t get free. Try npm start -- --port ${port + 1}.`);
+}
 
 /** The program that has the port. */
 class Other implements Way {
@@ -127,7 +141,9 @@ class Other implements Way {
       signal?.throwIfAborted();
       if (!(e as NodeJS.ErrnoException).code) throw e;
     }
-    throw new Error('The connection to the slicer broke off. Try again.');
+    throw new Error(
+      'The connection to the slicer broke off. Look at the project before you go on.',
+    );
   }
 }
 
@@ -141,6 +157,8 @@ export class Hub implements Way {
   private own: Own | null = null;
   private who: string | null = null;
   private leave: (() => void) | null = null;
+  /** The page that this program's agent has seen last. */
+  private seen: string | undefined;
   private port: number;
   private key: string;
   private create: (hub: Hub) => Own;
@@ -159,10 +177,18 @@ export class Hub implements Way {
 
   /** Gets the port, or finds out who has it. */
   ready(): Promise<Way> {
-    this.way ??= this.search().then((way) => {
-      if (this.who) this.leave = way.greet(this.who);
-      return way;
-    });
+    this.way ??= this.search().then(
+      (way) => {
+        if (this.who) this.leave = way.greet(this.who);
+        return way;
+      },
+      (e: Error) => {
+        this.way = null;
+        throw new Error(
+          `Nothing may listen on this computer, which the slicer needs: ${e.message}`,
+        );
+      },
+    );
     return this.way;
   }
 
@@ -186,7 +212,8 @@ export class Hub implements Way {
     return own.agents;
   }
 
-  private again(after = 0) {
+  /** Not at once: the port may have been left to the app that the user is just starting. */
+  private again(after = 300) {
     this.way = null;
     this.leave = null;
     setTimeout(() => this.ready().catch(() => {}), after + Math.random() * 100);
@@ -207,14 +234,21 @@ export class Hub implements Way {
   }
 
   async call(wish: Wish, watch?: Watch): Promise<Done> {
-    return (await this.ready()).call(wish, watch);
+    const way = await this.ready();
+    const done = await way.call(this.seen ? { ...wish, knows: this.seen } : wish, watch);
+    this.seen = done.page;
+    return done;
   }
 
   greet(who: string): () => void {
     this.who = who;
-    this.ready().then((way) => {
-      this.leave ??= way.greet(who);
-    });
+    this.ready().then(
+      (way) => {
+        this.leave ??= way.greet(who);
+      },
+      // Whoever calls something hears about it.
+      () => {},
+    );
     return () => {
       this.who = null;
       this.leave?.();

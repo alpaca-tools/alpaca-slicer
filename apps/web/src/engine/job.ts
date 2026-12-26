@@ -1,5 +1,6 @@
 /** What the engine gets to see of the project. */
 import { paintStates } from '@alpaca/formats';
+import { inOrder } from '../project/areas.ts';
 import { eventsOn, heeded } from '../project/events.ts';
 import { LINE_FILAMENTS } from '../project/filaments.ts';
 import { getMesh, partOnPlate } from '../project/meshes.ts';
@@ -11,14 +12,10 @@ import { profilesOf } from './heights.ts';
 import type { Config, JobObject, Schema, SliceJob } from './types.ts';
 
 export function jobObject(item: Item): JobObject {
-  // The engine needs a solid part first: it stands for the object.
-  const parts = [...item.parts].sort(
-    (a, b) => Number(b.type === 'part') - Number(a.type === 'part'),
-  );
   return {
     name: item.name,
     config: item.settings,
-    parts: parts.map((p) => ({
+    parts: inOrder(item.parts).map((p) => ({
       name: p.name,
       type: p.type,
       mesh: getMesh(p.mesh),

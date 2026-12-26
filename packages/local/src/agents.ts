@@ -13,7 +13,7 @@ import type { Answer, Call, Order } from './types.ts';
 /** After a rest this long, agents go to the page that the user looked at last. */
 const REST_MS = 3 * 60_000;
 /** A page may be about to come back, after a reload. */
-const RETURN_MS = 1500;
+const RETURN_MS = 3000;
 const START_MS = 45_000;
 /** A page says at once that it has got a call. One that doesn't is asleep. */
 const ASLEEP_MS = 12_000;
@@ -39,10 +39,14 @@ export interface Wish extends Pick<Call, 'name' | 'outside'> {
   input: Record<string, unknown>;
   /** Only the page that this program serves can do it. */
   local?: boolean;
+  /** The page that the agent has seen. In another one is another project, so there it has to look first. */
+  knows?: string;
 }
 
 export interface Done {
   result: unknown;
+  /** Where it was done. */
+  page: string;
   /** There was no page, so one was opened for this. */
   opened?: boolean;
 }
@@ -83,6 +87,8 @@ export class Agents implements Way {
   /** Models that a page may fetch, each under a name that nobody can guess. */
   private models = new Map<string, string>();
   private waiting = new Set<() => void>();
+  /** Since then, a page may be on its way back. */
+  private lost = Date.now();
   private opening: Promise<boolean> | null = null;
   private world: Surroundings;
 
@@ -104,6 +110,7 @@ export class Agents implements Way {
     for (const go of this.waiting) go();
     return () => {
       this.pages.delete(page.id);
+      this.lost = Date.now();
       for (const job of this.jobs.values())
         if (job.page === page)
           job.done({
@@ -152,9 +159,13 @@ export class Agents implements Way {
     for (const page of this.pages.values()) page.tell({ who, here: page === this.chosen });
   }
 
-  /** Whether there is a page, or one comes within that time. */
-  private arrival(ms: number, signal?: AbortSignal): Promise<boolean> {
-    if (this.pages.size) return Promise.resolve(true);
+  /** Whether there is a page, or one comes within that time. Any, or a certain one. */
+  private arrival(
+    ms: number,
+    signal?: AbortSignal,
+    there = () => this.pages.size > 0,
+  ): Promise<boolean> {
+    if (there()) return Promise.resolve(true);
     return new Promise((resolve) => {
       const end = (came: boolean) => {
         clearTimeout(timer);
@@ -162,7 +173,7 @@ export class Agents implements Way {
         signal?.removeEventListener('abort', gone);
         resolve(came);
       };
-      const here = () => end(true);
+      const here = () => there() && end(true);
       const gone = () => end(false);
       const timer = setTimeout(gone, ms);
       this.waiting.add(here);
@@ -180,8 +191,11 @@ export class Agents implements Way {
 
   /** The page to work in, and whether it had to be opened. */
   private async page(signal?: AbortSignal): Promise<{ page: Page; opened: boolean }> {
-    const patience = Math.max(RETURN_MS, this.world.patience?.() ?? 0);
-    const there = await this.arrival(patience, signal);
+    const back = () => this.lost + RETURN_MS - Date.now();
+    const { chosen } = this;
+    // When it is being reloaded, another one that is open is no substitute.
+    if (chosen) await this.arrival(back(), signal, () => this.pages.has(chosen.id));
+    const there = await this.arrival(Math.max(back(), this.world.patience?.() ?? 0), signal);
     signal?.throwIfAborted();
     if (!there) {
       // One for all who ask meanwhile.
@@ -200,13 +214,17 @@ export class Agents implements Way {
   }
 
   async call(
-    { name, input: { path, folder, ...input }, outside, local }: Wish,
+    { name, input: { path, folder, ...input }, outside, local, knows }: Wish,
     { progress, signal }: Watch = {},
   ): Promise<Done> {
     // Before a page opens for nothing.
     const model = path === undefined ? null : await modelAt(path);
     if (folder !== undefined) await folderAt(folder);
     const { page, opened } = await this.page(signal);
+    if (knows && knows !== page.id && !opened && name !== 'get_project')
+      throw new Error(
+        'The tab you worked in was closed, or the user has moved on to another one. That one has a project of its own: look at it with get_project, then go on.',
+      );
     if (local && page.site)
       throw new Error(
         `The user works on the website, which can’t reach printers. Only the slicer at ${page.address.replace('127.0.0.1', 'localhost')} can. open_in_bambu_studio works from here, too.`,
@@ -245,7 +263,7 @@ export class Agents implements Way {
         });
         page.tell({ call: { id, name, input, ...(outside ? { outside } : {}) } });
       });
-      return { result, ...(opened ? { opened } : {}) };
+      return { result, page: page.id, ...(opened ? { opened } : {}) };
     } finally {
       this.jobs.delete(id);
       this.models.delete(id);

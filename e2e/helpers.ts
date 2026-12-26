@@ -99,6 +99,27 @@ export async function still(page: Page) {
   }
 }
 
+/** The share of pixels that are clearly different in two pictures. */
+export const difference = (page: Page, ...pictures: [Buffer, Buffer]): Promise<number> =>
+  page.evaluate(
+    async (files) => {
+      const [a, b] = await Promise.all(
+        files.map(async (file) => {
+          const bytes = Uint8Array.from(atob(file), (c) => c.charCodeAt(0));
+          const { width, height } = await createImageBitmap(new Blob([bytes]));
+          const context = new OffscreenCanvas(width, height).getContext('2d')!;
+          context.drawImage(await createImageBitmap(new Blob([bytes])), 0, 0);
+          return context.getImageData(0, 0, width, height).data;
+        }),
+      );
+      let count = 0;
+      for (let i = 0; i < a.length; i += 4)
+        if (Math.hypot(a[i] - b[i], a[i + 1] - b[i + 1], a[i + 2] - b[i + 2]) > 40) count++;
+      return count / (a.length / 4);
+    },
+    pictures.map((p) => p.toString('base64')),
+  );
+
 /** Fails a test when the page logs an error. */
 export const test = base.extend<{ quiet: undefined }>({
   quiet: [

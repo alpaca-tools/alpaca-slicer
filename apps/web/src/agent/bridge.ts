@@ -7,7 +7,8 @@ import { PORT } from '@alpaca/local/site';
 import type { Answer, Call, Order } from '@alpaca/local/types';
 import { execute } from '../commands/registry.ts';
 import { isLocal, linesOf, proof } from '../local/client.ts';
-import { app, set, useApp } from '../project/store.ts';
+import { app, notify, set, useApp } from '../project/store.ts';
+import { inBrowser, inTab } from '../storage.ts';
 import { agentCommand, describeCommands } from './describe.ts';
 import { takePicture } from './picture.ts';
 
@@ -34,9 +35,8 @@ let me = '';
 /** The same after a reload, so that agents go on where they were. */
 function myName(anew = false): string {
   if (anew || !me) {
-    me =
-      (!anew && sessionStorage.getItem(ID)) || Math.random().toString(36).slice(2).padEnd(12, '0');
-    sessionStorage.setItem(ID, me);
+    me = (!anew && inTab.getItem(ID)) || Math.random().toString(36).slice(2).padEnd(12, '0');
+    inTab.setItem(ID, me);
   }
   return me;
 }
@@ -49,10 +49,16 @@ const running = new Map<string, AbortController>();
 async function take({ id, name, input, outside }: Call) {
   const abort = new AbortController();
   running.set(id, abort);
-  const say = (answer: Answer) => send(`answer/${id}`, JSON.stringify(answer)).catch(() => {});
+  const tell = (answer: Answer) => send(`answer/${id}`, JSON.stringify(answer));
+  const say = (answer: Answer) => tell(answer).catch(() => {});
+  // At once, so that the program knows that this page isn't asleep. If it was until now, nobody waits
+  // for this any more, and it must not happen after all.
+  const late = await tell({ percent: 0 }).then(
+    () => abort.signal.aborted,
+    () => true,
+  );
+  if (late) return void running.delete(id);
   let last = 0;
-  // At once, so that the program knows that this page isn't asleep.
-  say({ percent: 0 });
   const progress = useApp.subscribe(({ job }) => {
     if (!job || job.percent < last + 5) return;
     last = job.percent;
@@ -158,15 +164,20 @@ async function keepLooking() {
   looking = false;
 }
 
+/** In a frame of another website, nobody would know what they connect, or that they do. */
+const framed = () => window !== window.top;
+
 /** The user wants agents to work here, from now on. */
 export function connectAgents() {
-  localStorage.setItem(KEY, 'on');
+  if (framed())
+    return notify('Open the slicer in a tab of its own to connect it.', { error: true });
+  inBrowser.setItem(KEY, 'on');
   change({ wanted: true });
   keepLooking();
 }
 
 export function disconnectAgents() {
-  localStorage.removeItem(KEY);
+  inBrowser.removeItem(KEY);
   change({ wanted: false });
   line?.abort();
   wake();
@@ -177,6 +188,7 @@ export const workHere = () => send('choose', JSON.stringify({ id: myName() })).t
 
 /** Connects a page that agents may work in without another question. */
 export function startBridge() {
+  if (framed()) return;
   // The program opens the website with this, if agents worked there the last time.
   const called = location.hash === '#agents';
   if (called) history.replaceState(null, '', location.pathname + location.search);
@@ -185,7 +197,7 @@ export function startBridge() {
     if (line) send('look', JSON.stringify({ id: myName() })).catch(() => {});
     else wake();
   });
-  if (isLocal || called || localStorage.getItem(KEY)) {
+  if (isLocal || called || inBrowser.getItem(KEY)) {
     change({ wanted: true });
     keepLooking();
   }

@@ -11,7 +11,13 @@ import {
   paintSupports,
   startPainting,
 } from '../src/commands/paint.ts';
-import { assignFilament, changeSettings, setFilament } from '../src/commands/settings.ts';
+import { fileName } from '../src/commands/print.ts';
+import {
+  assignFilament,
+  changeSettings,
+  savePresetAs,
+  setFilament,
+} from '../src/commands/settings.ts';
 import { wholeLayers } from '../src/engine/layers.ts';
 import type { Schema } from '../src/engine/types.ts';
 import { addMesh } from '../src/project/meshes.ts';
@@ -19,6 +25,7 @@ import { app, emptyProject, set, step } from '../src/project/store.ts';
 import type { Item, Part } from '../src/project/types.ts';
 import { Catalog } from '../src/settings/catalog.ts';
 import { configOf } from '../src/settings/edit.ts';
+import { savedPresets } from '../src/settings/saved.ts';
 
 const pub = join(import.meta.dirname, '../public');
 const read = (path: string) => JSON.parse(readFileSync(join(pub, path), 'utf8'));
@@ -289,6 +296,30 @@ describe.skipIf(!existsSync(join(pub, 'engine/schema.json')))('commands', () => 
         'The last filament is number 3',
       );
     });
+  });
+
+  it('save_preset keeps what the user has saved from agents', async () => {
+    const save = (more: object) => savePresetAs({ kind: 'quality', name: 'Mine' }, more);
+    const kept = () => savedPresets('process').map((p) => p.changes.wall_loops);
+    await changeSettings({ settings: { wall_loops: 4 } });
+    await save({});
+    await changeSettings({ settings: { wall_loops: 5 } });
+    await expect(save({ byAgent: true })).rejects.toThrow('has a preset “Mine” already');
+    expect(kept()).toEqual(['4']);
+    await save({});
+    expect(kept()).toEqual(['5']);
+  });
+
+  it('gives files a name that every disk takes', () => {
+    const name = (wanted: string) => fileName('gcode.3mf', 1, wanted);
+    expect(name('Hook: left/right.stl')).toBe('Hook- left-right.gcode.3mf');
+    expect(name('.hidden')).toBe('hidden.gcode.3mf');
+    expect(name('a'.repeat(200))).toBe(`${'a'.repeat(80)}.gcode.3mf`);
+    // Never half a letter, and not too long for a disk that counts in bytes.
+    expect(name('🦙'.repeat(60))).toBe(`${'🦙'.repeat(40)}.gcode.3mf`);
+    expect(name('a\ud83e')).toBe('a\ufffd.gcode.3mf');
+    app().project.name = '///';
+    expect(name('')).toBe('-.gcode.3mf');
   });
 
   it('set_filament adds one, and changes the material or the colour', async () => {

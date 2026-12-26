@@ -26,6 +26,7 @@ import { nameOf } from '../settings/names.ts';
 import { purgePair } from '../settings/resolve.ts';
 import { forgetPreset, savedPresets, savePreset } from '../settings/saved.ts';
 import { entryType, list, parseInput } from '../settings/values.ts';
+import { inBrowser } from '../storage.ts';
 import { command } from './registry.ts';
 import {
   describeLayers,
@@ -617,16 +618,19 @@ export const savePresetAs = command({
   name: 'save_preset',
   title: 'Save preset',
   description:
-    'Saves the current quality, filament or printer settings with their changes under a name of your own, in this browser.',
+    'Saves the current quality, filament or printer settings with their changes under a new name, in this browser.',
   input: z.object({
     kind: z.enum(['printer', 'quality', 'filament']),
     name: z.string().trim().min(1).max(80),
     filament: z.number().int().min(1).default(1).describe('Which filament, for kind “filament”'),
   }),
   effect: 'modifies',
-  run({ kind, name, filament }) {
+  run({ kind, name, filament }, { byAgent }) {
     const { catalog, project } = loaded();
     if (catalog.find(KINDS[kind], name)) throw new Error('A built-in preset has that name.');
+    // Presets are not part of the project, so there is no undo for them.
+    if (byAgent && savedPresets(KINDS[kind]).some((p) => p.name === name))
+      throw new Error(`The user has a preset “${name}” already. Choose another name.`);
     const where: Where =
       kind === 'filament'
         ? { kind, slot: filament - 1 }
@@ -644,6 +648,8 @@ export const deletePreset = command({
   description: 'Deletes a preset that was saved with save_preset. Built-in presets stay.',
   input: z.object({ kind: z.enum(['printer', 'quality', 'filament']), name: z.string() }),
   effect: 'modifies',
+  // There is no way back.
+  agent: false,
   run({ kind, name }) {
     if (!savedPresets(KINDS[kind]).some((p) => p.name === name))
       throw new Error(`There is no saved preset “${name}”.`);
@@ -658,7 +664,7 @@ function remember() {
   const { printer, process, filaments, bedType } = app().project;
   const slim = filaments.map(({ preset, color }) => ({ preset, color }));
   try {
-    localStorage.setItem(
+    inBrowser.setItem(
       LAST,
       JSON.stringify({
         printer: printer.preset,
@@ -677,7 +683,7 @@ export function lastSetup(): {
   bedType?: string;
 } {
   try {
-    return JSON.parse(localStorage.getItem(LAST) ?? '{}');
+    return JSON.parse(inBrowser.getItem(LAST) ?? '{}');
   } catch {
     return {};
   }

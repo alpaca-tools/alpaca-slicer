@@ -14,6 +14,7 @@ import type { Config, Schema, SliceResult } from '../engine/types.ts';
 import type { Catalog } from '../settings/catalog.ts';
 import { bothNames, forBoth } from '../settings/dialect.ts';
 import { configOf } from '../settings/edit.ts';
+import { inOrder } from './areas.ts';
 import { bedOf } from './import.ts';
 import { getMesh, itemMatrix } from './meshes.ts';
 import type { Project } from './types.ts';
@@ -97,7 +98,7 @@ export function projectFile(
       .filter((i) => index.has(i.plate))
       .map((i) => ({
         name: i.name,
-        parts: i.parts.map((p) => ({
+        parts: inOrder(i.parts).map((p) => ({
           ...p,
           mesh: getMesh(p.mesh),
           settings: forBoth(p.settings),

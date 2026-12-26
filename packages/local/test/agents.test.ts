@@ -61,7 +61,7 @@ describe('a call', () => {
     // It works, so it may take its time.
     vi.advanceTimersByTime(600_000);
     agents.answer(call.id, { result: { layers: 253 } });
-    expect(await done).toEqual({ result: { layers: 253 } });
+    expect(await done).toEqual({ result: { layers: 253 }, page: 'one' });
     expect(progress.mock.calls).toEqual([[40]]);
     expect(world.show).not.toHaveBeenCalled();
     expect(() => agents.answer(call.id, { percent: 50 })).toThrow('Nobody waits');
@@ -115,7 +115,7 @@ describe('without a page', () => {
   it('opens one, once for all who ask, and says so', async () => {
     const both = [1, 2].map(() => agents.call({ name: 'get_project', input: {} }));
     await settled();
-    vi.advanceTimersByTime(1500);
+    vi.advanceTimersByTime(3000);
     await settled();
     expect(world.show).toHaveBeenCalledTimes(1);
     const tab = new Tab('one');
@@ -123,8 +123,8 @@ describe('without a page', () => {
     await settled();
     for (const { id } of tab.calls) agents.answer(id, { result: 'empty' });
     expect(await Promise.all(both)).toEqual([
-      { result: 'empty', opened: true },
-      { result: 'empty', opened: true },
+      { result: 'empty', page: 'one', opened: true },
+      { result: 'empty', page: 'one', opened: true },
     ]);
   });
 
@@ -133,12 +133,12 @@ describe('without a page', () => {
     leave();
     const done = agents.call({ name: 'get_project', input: {} });
     await settled();
-    vi.advanceTimersByTime(900);
+    vi.advanceTimersByTime(2500);
     const tab = new Tab('one');
     agents.join(tab);
     await settled();
     agents.answer(tab.calls[0].id, { result: 1 });
-    expect(await done).toEqual({ result: 1 });
+    expect(await done).toEqual({ result: 1, page: 'one' });
     expect(world.show).not.toHaveBeenCalled();
   });
 
@@ -158,7 +158,7 @@ describe('without a page', () => {
     const done = agents.call({ name: 'get_project', input: {} });
     done.catch(() => {});
     await settled();
-    vi.advanceTimersByTime(1500);
+    vi.advanceTimersByTime(3000);
     await settled();
     vi.advanceTimersByTime(45_000);
     await expect(done).rejects.toThrow('the user has to allow it');
@@ -206,9 +206,43 @@ describe('with several pages', () => {
     const leave = agents.join(a);
     agents.join(b);
     leave();
-    vi.advanceTimersByTime(2000);
+    vi.advanceTimersByTime(3000);
     expect(b.last).toEqual({ who: [], here: true });
     expect(await callIn(a, b)).toBe('b');
+  });
+
+  it('waits for its own while that is being reloaded', async () => {
+    const [a, b] = [new Tab('a'), new Tab('b')];
+    const leave = agents.join(a);
+    agents.join(b);
+    leave();
+    agents.call({ name: 'undo', input: {} }).catch(() => {});
+    vi.advanceTimersByTime(2000);
+    await settled();
+    expect(b.calls).toEqual([]);
+    const again = new Tab('a');
+    agents.join(again);
+    await vi.waitFor(() => expect(again.calls).toHaveLength(1));
+    expect(b.calls).toEqual([]);
+  });
+
+  it('has an agent look at a project that it doesn’t know before it goes on there', async () => {
+    const [a, b] = [new Tab('a'), new Tab('b')];
+    const leave = agents.join(a);
+    agents.join(b);
+    leave();
+    vi.advanceTimersByTime(3000);
+    const wish = { name: 'delete_objects', input: {}, knows: 'a' };
+    await expect(agents.call(wish)).rejects.toThrow('look at it with get_project');
+    expect(b.calls).toEqual([]);
+    const look = agents.call({ ...wish, name: 'get_project' });
+    await settled();
+    agents.answer(b.calls[0].id, { result: 'the other one' });
+    expect(await look).toEqual({ result: 'the other one', page: 'b' });
+    const goOn = agents.call({ ...wish, knows: 'b' });
+    await settled();
+    agents.answer(b.calls[1].id, { result: null });
+    expect(await goOn).toEqual({ result: null, page: 'b' });
   });
 
   it('lets no two have the same name', () => {
@@ -273,7 +307,7 @@ describe('files', () => {
   it('saves without ever replacing a file, and nothing but prints', async () => {
     const tab = new Tab('one');
     agents.join(tab);
-    const call = { name: 'export_file', input: { format: 'gcode.3mf', folder: dir } };
+    const call = { name: 'save_file', input: { format: 'gcode.3mf', folder: dir } };
     const done = agents.call({ ...call, outside: true });
     await vi.waitFor(() => expect(tab.calls).toHaveLength(1));
     const { id, input, outside } = tab.calls[0];
@@ -300,7 +334,7 @@ describe('files', () => {
     await done;
     await expect(save('Cup.stl', 'x')).rejects.toThrow('Nobody waits');
     await expect(
-      agents.call({ name: 'export_file', input: { folder: join(dir, 'nowhere') } }),
+      agents.call({ name: 'save_file', input: { folder: join(dir, 'nowhere') } }),
     ).rejects.toThrow('There is no folder');
   });
 

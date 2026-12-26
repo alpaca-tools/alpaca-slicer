@@ -36,7 +36,9 @@ export function openHome(folder = HOME): Home {
   let key = read(keyFile);
   if (key.length < 32) {
     const fresh = randomBytes(24).toString('base64url');
-    write(keyFile, fresh, key ? 'w' : 'wx');
+    // When two programs start at the same time, the first one counts. One that was cut off gets replaced.
+    write(keyFile, fresh, 'wx');
+    if (read(keyFile).length < 32) write(keyFile, fresh, 'w');
     key = read(keyFile) || fresh;
   }
   return {

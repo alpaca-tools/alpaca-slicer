@@ -21,7 +21,13 @@ const home = openHome(process.env.ALPACA_HOME);
 const world = thisWorld(null);
 const hub = new Hub(Number(process.env.ALPACA_PORT) || PORT, home.key, () => {
   const agents = new Agents({
-    show: () => openInBrowser(home.onSite() ? `${doors.site}/#agents` : `${hub.address}/`),
+    // The website only looks for this program at the usual port.
+    show: () =>
+      openInBrowser(
+        home.onSite() && hub.address === `http://localhost:${PORT}`
+          ? `${doors.site}/#agents`
+          : `${hub.address}/`,
+      ),
     patience: () => started + FOUND_MS - Date.now(),
     joined: (page) => home.setOnSite(page.site),
     missed: () => home.setOnSite(false),

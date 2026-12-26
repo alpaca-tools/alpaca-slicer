@@ -14,7 +14,6 @@
     "assign_filament(objects[]?, part?, filament)",
     "choose_plate_type(plate_type)",
     "save_preset(kind: printer|quality|filament, name, filament?)",
-    "delete_preset(kind: printer|quality|filament, name)",
     "paint_object(filament, object?, part?, facing?: up|down|left|right|front|back, facing_within?, from_height?, to_height?, box{}?, surface_at[]?, edge_angle?, line{}?)",
     "paint_supports(mark: automatic|support|no_support, object?, part?, facing?: up|down|left|right|front|back, facing_within?, from_height?, to_height?, box{}?, surface_at[]?, edge_angle?, line{}?)",
     "paint_seam(mark: automatic|seam|no_seam, object?, part?, facing?: up|down|left|right|front|back, facing_within?, from_height?, to_height?, box{}?, surface_at[]?, edge_angle?, line{}?)",

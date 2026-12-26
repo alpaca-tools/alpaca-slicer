@@ -16,7 +16,7 @@ const way: Way = {
     const run = page[wish.name];
     if (!run) throw new Error(`There is no command “${wish.name}”.`);
     const result = await run(wish.input, watch);
-    return opened ? { result, opened } : { result };
+    return { result, page: 'one', ...(opened ? { opened } : {}) };
   },
   greet: () => () => {},
 };
@@ -144,20 +144,59 @@ describe('run_commands', () => {
     expect(wishes.some((w) => w.outside)).toBe(false);
   });
 
-  it('understands steps that come as text, and says what is wrong with others', async () => {
+  it('stops when slicing says that it didn’t work', async () => {
+    page.slice = () => ({ plate: 1, ok: false, error: 'The object is outside of the plate.' });
+    const { use } = await connect();
+    const steps = [{ command: 'slice' }, { command: 'show_layers' }];
+    expect(await use('run_commands', { steps })).toMatchObject({
+      isError: true,
+      said: {
+        results: [],
+        failed: { command: 'slice', plate: 1, error: 'The object is outside of the plate.' },
+        not_run: ['show_layers'],
+      },
+    });
+  });
+
+  it('shows pictures as such, wherever they are taken', async () => {
     page.undo = () => null;
+    page.take_picture = ({ from }) => ({ image: btoa(from), type: 'image/jpeg', shows: from });
+    const { use } = await connect();
+    const steps = [
+      { command: 'take_picture', input: { from: 'top' } },
+      { command: 'undo' },
+      { command: 'take_picture', input: { from: 'left' } },
+    ];
+    const { said, content } = await use('run_commands', { steps });
+    expect(said.results).toEqual([
+      { command: 'take_picture', result: { picture: 1, shows: 'top' } },
+      { command: 'undo', result: null },
+      { command: 'take_picture', result: { picture: 2, shows: 'left' } },
+    ]);
+    expect(content.slice(1)).toEqual(
+      ['top', 'left'].map((from) => ({ type: 'image', data: btoa(from), mimeType: 'image/jpeg' })),
+    );
+  });
+
+  it('understands steps that come as text, and says what is wrong with others', async () => {
+    page.undo = (input) => input;
     const { use } = await connect();
     expect((await use('run_commands', { steps: '[{"command":"undo"}]' })).said).toEqual({
-      results: [{ command: 'undo', result: null }],
+      results: [{ command: 'undo', result: {} }],
     });
+    expect((await use('run_commands', { steps: [{ command: 'undo', input: null }] })).said).toEqual(
+      { results: [{ command: 'undo', result: {} }] },
+    );
     for (const steps of [[], ['undo'], [{ name: 'undo' }], {}, 7])
       expect((await use('run_commands', { steps })).texts[0]).toMatch(/^Give `steps`, like/);
   });
 
-  it('tells how far it is', async () => {
+  it('tells how far it is, but nothing after the answer', async () => {
     page.undo = () => null;
+    let late: Watch['progress'];
     page.slice = (_, { progress }) => {
       for (const percent of [10, 60, 40, 90]) progress?.(percent);
+      late = progress;
       return {};
     };
     const { use } = await connect();
@@ -165,6 +204,8 @@ describe('run_commands', () => {
     const steps = [{ command: 'undo' }, { command: 'slice' }];
     await use('run_commands', { steps }, { onprogress: (p: any) => seen.push(p) });
     await vi.waitFor(() => expect(seen).toHaveLength(3));
+    late!(99);
+    await use('run_commands', { steps: [{ command: 'undo' }] });
     expect(seen).toEqual([110, 160, 190].map((progress) => ({ progress, total: 200 })));
   });
 
@@ -201,6 +242,70 @@ describe('run_commands', () => {
         said: 'Slicing goes on, 38 % so far. Do the same again to wait for it.',
       });
     });
+  });
+});
+
+describe('several calls at once', () => {
+  beforeEach(() => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] }));
+  afterEach(() => vi.useRealTimers());
+  const ends: Array<() => void> = [];
+  beforeEach(() => {
+    ends.length = 0;
+    page.undo = () => null;
+    page.save_file = page.slice = () =>
+      new Promise((resolve) => {
+        ends.push(() => resolve({}));
+      });
+  });
+  const did = () => wishes.map((w) => w.name);
+  const patient = { timeout: 600_000 };
+
+  it('are done one after the other, in the order they came', async () => {
+    const { use } = await connect();
+    const steps = (command: string) => ({ steps: [{ command }] });
+    const all = [
+      use('run_commands', steps('slice'), patient),
+      use('save_file', { format: 'stl' }, patient),
+      use('run_commands', steps('undo'), patient),
+    ];
+    await vi.waitFor(() => expect(did()).toEqual(['slice']));
+    await vi.advanceTimersByTimeAsync(50_000);
+    expect(did()).toEqual(['slice']);
+    ends[0]();
+    await vi.waitFor(() => expect(did()).toEqual(['slice', 'save_file']));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(did()).toHaveLength(2);
+    ends[1]();
+    for (const { isError } of await Promise.all(all)) expect(isError).toBe(false);
+    expect(did()).toEqual(['slice', 'save_file', 'undo']);
+  });
+
+  it('don’t wait forever, and what nobody wants any more is left out', async () => {
+    const { use } = await connect();
+    const save = use('save_file', { format: 'gcode' }, patient);
+    await vi.waitFor(() => expect(did()).toEqual(['slice']));
+    await vi.advanceTimersByTimeAsync(10_000);
+    const look = use('run_commands', { steps: [{ command: 'undo' }] }, patient);
+    const stop = new AbortController();
+    const never = use('run_commands', { steps: [{ command: 'undo' }] }, { signal: stop.signal });
+    never.catch(() => {});
+    await vi.advanceTimersByTimeAsync(1000);
+    stop.abort();
+    await expect(never).rejects.toThrow();
+    // Slicing takes nearly all the time there is, but the file has to be saved all the same.
+    await vi.advanceTimersByTimeAsync(85_000);
+    ends[0]();
+    await vi.waitFor(() => expect(did()).toEqual(['slice', 'save_file']));
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(await look).toMatchObject({
+      isError: true,
+      said: expect.stringMatching(/^The slicer is still busy/),
+    });
+    ends[1]();
+    expect((await save).isError).toBe(false);
+    // The next one doesn't have to wait for those.
+    expect((await use('run_commands', { steps: [{ command: 'undo' }] })).isError).toBe(false);
+    expect(did()).toEqual(['slice', 'save_file', 'undo']);
   });
 });
 
@@ -253,7 +358,7 @@ describe('the other tools', () => {
 
   it('slice before they save what has to be sliced', async () => {
     page.slice = () => ({});
-    page.export_file = ({ format }) => ({ path: `/a/folder/Cup.${format}` });
+    page.save_file = ({ format }) => ({ path: `/a/folder/Cup.${format}` });
     const { use } = await connect();
     const done = async (input: Record<string, unknown>) => {
       wishes.length = 0;
@@ -261,17 +366,17 @@ describe('the other tools', () => {
       expect(said.path).toBe(`/a/folder/Cup.${input.format}`);
       return wishes.map(({ name, outside }) => `${name}${outside ? ' outside' : ''}`);
     };
-    const sliced = ['slice', 'export_file outside'];
+    const sliced = ['slice', 'save_file outside'];
     expect(await done({ format: 'gcode.3mf', plate: 2 })).toEqual(sliced);
     expect(wishes[0].input).toEqual({ plate: 2 });
     expect(await done({ format: 'gcode' })).toEqual(sliced);
-    expect(await done({ format: 'project' })).toEqual(['export_file outside']);
-    expect(await done({ format: 'stl' })).toEqual(['export_file outside']);
+    expect(await done({ format: 'project' })).toEqual(['save_file outside']);
+    expect(await done({ format: 'stl' })).toEqual(['save_file outside']);
   });
 
   it('hand a plate to Bambu Studio', async () => {
     page.slice = () => ({});
-    page.export_file = ({ folder }) => ({ path: `${folder}/Cup.gcode.3mf` });
+    page.save_file = ({ folder }) => ({ path: `${folder}/Cup.gcode.3mf` });
     const { use } = await connect();
     expect((await use('open_in_bambu_studio')).said).toEqual({ opened: 'Cup.gcode.3mf' });
     expect(studio.open).toHaveBeenCalledWith('/a/folder/Cup.gcode.3mf');

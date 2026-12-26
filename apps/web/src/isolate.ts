@@ -3,6 +3,7 @@
  * the worker can add the headers; later visits have them from the start.
  */
 import { isLocal } from './local/client.ts';
+import { inTab } from './storage.ts';
 
 const KEY = 'alpaca-isolated';
 const PATIENCE_MS = 8000;
@@ -23,10 +24,10 @@ export async function isolate(): Promise<void> {
     console.warn('Without the service worker the app is slower and needs a connection.', e);
     return;
   }
-  if (crossOriginIsolated || sessionStorage.getItem(KEY)) return;
+  if (crossOriginIsolated || inTab.getItem(KEY)) return;
   if (!(await controlled)) return;
   // Once only: a browser that stays unisolated must not reload forever.
-  sessionStorage.setItem(KEY, '1');
+  inTab.setItem(KEY, '1');
   location.reload();
   await new Promise(() => {});
 }

@@ -61,7 +61,7 @@ works offline.
 - Pauses at a layer, for magnets or nuts.
 - Paints where supports go, where the seam runs and which walls get a rough surface.
 - Gives an object, or just one area of it, settings of its own. The same areas cut holes, and ask for supports
-  or keep them away.
+  or keep them away. They go along when the object moves, turns or grows.
 - Cuts models in two, straight or at a slant, with pins, pegs or snaps to put them together again.
 - Shows every layer by line type, speed, layer time, filament, height or width.
 - Saves `.gcode.3mf` for the printer, plain G-code, or the project as 3MF.
@@ -84,7 +84,8 @@ downloads, make its hook stronger and slice it._ The agent works in the tab that
 slicer for you. You see every step and can undo it.
 
 - `open_model` opens a file from your computer or the web.
-- `run_commands` does everything you can click, several steps at once. `describe_commands` explains the steps.
+- `run_commands` does what you can click, several steps at once. `describe_commands` explains the steps. Only the
+  presets that you have saved are out of its reach: it adds new ones, but never changes or deletes yours.
 - `get_project` and `take_picture` look at what is there: sizes, settings, times and grams, and the models or the
   layers from any side, with rulers to measure by.
 - `save_file` saves the plate or the project, and never replaces a file. `open_in_bambu_studio` opens the plate there.

@@ -9,7 +9,8 @@ import { act } from '../commands/registry.ts';
 import { limitsFor } from '../engine/heights.ts';
 import { endsOf } from '../engine/layers.ts';
 import { colorByOf, shownPreview } from '../engine/preview.ts';
-import { type Frame, frameOf, reframed } from '../project/frame.ts';
+import { reshaped } from '../project/areas.ts';
+import { type Frame, frameOf } from '../project/frame.ts';
 import { type Bed, bedOf, isOutside } from '../project/import.ts';
 import { getMesh, itemBox, matrixOf, rotationBetween } from '../project/meshes.ts';
 import { type Place, partAt } from '../project/section.ts';
@@ -54,10 +55,20 @@ const DIRECTIONS: Record<View, Vec3> = {
   right: [1, 0, 0.02],
 };
 
+/** A part of an object that is selected. */
+interface Chosen {
+  item: Item;
+  part: Part;
+}
+
 interface Shown {
   item: Item;
+  /** While someone drags or turns it: as it will be. Otherwise the same. */
+  now: Item;
   group: THREE.Group;
   parts: Map<string, PartView>;
+  /** What `markOn` said, if anything is marked on it. */
+  marks: string;
   key: string;
 }
 
@@ -467,8 +478,10 @@ export class Viewer {
             ? 'outside'
             : '';
       const inside = this.through || s.selection.includes(item.id) ? (s.part ?? 'all') : '';
+      const old = this.shown.get(item.id);
+      const now = old?.item === item ? old.now : item;
       // Strong spots are hatched where they meet the surface, not shown as bodies.
-      const spots = inside || strengthening ? marksOf(item, s.part) : [];
+      const spots = inside || strengthening ? marksOf(now, s.part) : [];
       const marks = strengthening || spots.length ? markOn(item.id, spots) : '';
       const tint = tintOf(item);
       const layers = this.layersOf(item);
@@ -486,7 +499,6 @@ export class Viewer {
         layers,
         growing,
       ].join('|');
-      const old = this.shown.get(item.id);
       if (old && old.item === item && old.key === key) continue;
       const group = old?.group ?? new THREE.Group();
       const parts = old?.parts ?? new Map<string, PartView>();
@@ -526,8 +538,8 @@ export class Viewer {
         parts.get(id)!.dispose();
         parts.delete(id);
       }
-      this.place(group, item);
-      this.shown.set(item.id, { item, group, parts, key });
+      this.shown.set(item.id, { item, now, group, parts, marks, key });
+      this.preview(now);
     }
     for (const id of gone) {
       const { group, parts } = this.shown.get(id)!;
@@ -574,9 +586,23 @@ export class Viewer {
     this.turn.attach(this.pivot);
   }
 
-  private place(group: THREE.Group, item: Item) {
-    group.matrix.fromArray(matrixOf(item.position, item.rotation, item.scale));
-    group.matrixWorldNeedsUpdate = true;
+  /** Shows an object with all its parts and marks somewhere, also before the project knows of it. */
+  private preview(now: Item) {
+    const entry = this.shown.get(now.id);
+    if (!entry) return;
+    entry.now = now;
+    entry.group.matrix.fromArray(matrixOf(now.position, now.rotation, now.scale));
+    entry.group.matrixWorldNeedsUpdate = true;
+    for (const part of now.parts) entry.parts.get(part.id)?.place(part);
+    if (entry.marks) markOn(now.id, marksOf(now, app().part));
+    this.invalidate();
+  }
+
+  /** Shows objects as the project has them. */
+  private restore(ids: string[]) {
+    const s = app();
+    for (const item of s.project.items) if (ids.includes(item.id)) this.preview(item);
+    this.syncSelection(s);
   }
 
   private syncPaths(s: State, before: State | null) {
@@ -609,24 +635,31 @@ export class Viewer {
     const [x, y, z] = cut ? [this.ink, this.ink, this.ink] : RINGS;
     this.turn.setColors(x, y, z, HELD);
     const chosen = painting || strengthening ? null : this.chosen(s);
-    const frame = chosen && frameOf(chosen.item, chosen.part);
-    if (chosen) this.showFrame(s.tool === 'rotate' ? null : frame, chosen.part);
-    else {
-      this.grips.show(null);
-      if (items.length) this.drawBrackets(items);
-    }
+    if (!chosen) this.grips.show(null);
     this.brackets.material.depthTest = !chosen;
+    this.surround(items, chosen);
     const one = items.length === 1 && s.tool === 'rotate' ? items[0] : null;
     if (one) {
-      this.pivot.position.fromArray(frame?.center ?? one.position);
-      this.pivot.quaternion.fromArray(frame ? [0, 0, 0, 1] : one.rotation);
+      this.pivot.quaternion.fromArray(chosen ? [0, 0, 0, 1] : one.rotation);
       this.turn.attach(this.pivot);
     } else if (!cut) this.turn.detach();
     this.spot.visible = false;
   }
 
+  /** Puts brackets, grips and rings around the selection, which may be on its way. */
+  private surround(items: Item[], chosen: Chosen | null, by: Vec3 = [0, 0, 0]) {
+    const turning = app().tool === 'rotate';
+    const frame = chosen && frameOf(chosen.item, chosen.part);
+    const there = (at: Vec3) => at.map((v, i) => v + by[i]) as Vec3;
+    if (frame)
+      this.showFrame(turning ? null : { ...frame, center: there(frame.center) }, chosen.part);
+    else if (items.length) this.drawBrackets(items, by);
+    if (turning && items.length === 1)
+      this.pivot.position.fromArray(there(frame?.center ?? items[0].position));
+  }
+
   /** The selected part of the one selected object. */
-  private chosen(s = app()): { item: Item; part: Part } | null {
+  private chosen(s = app()): Chosen | null {
     if (s.mode !== 'prepare' || !s.part || s.selection.length !== 1) return null;
     const item = s.project.items.find((i) => i.id === s.selection[0] && i.plate === s.plate);
     const part = item?.parts.find((p) => p.id === s.part);
@@ -986,12 +1019,8 @@ export class Viewer {
     d.by.copy(at).sub(d.from).setZ(0);
     const reach = Math.max(this.size.width, this.size.depth);
     d.by.clampLength(0, reach * 2);
-    for (const item of d.items) {
-      const group = this.shown.get(item.id)?.group;
-      if (group) this.place(group, this.shifted(item, d.by));
-    }
-    this.drawBrackets(d.items, [d.by.x, d.by.y, 0]);
-    this.invalidate();
+    for (const item of d.items) this.preview(this.shifted(item, d.by));
+    this.surround(d.items, this.chosen(), d.by.toArray());
   }
 
   private shifted = (i: Item, by: THREE.Vector3): Item => ({
@@ -1044,6 +1073,7 @@ export class Viewer {
       for (const item of drag.items)
         act(placeObject({ id: item.id, position: this.shifted(item, drag.by).position, merge }));
       settle();
+      this.restore(drag.ids);
       return;
     }
     if (!press || Math.hypot(e.clientX - press.x, e.clientY - press.y) > 4) return;
@@ -1294,8 +1324,9 @@ export class Viewer {
       return;
     }
     // Where a printed part ends up may lift the whole object, so that waits until it is let go.
-    const next = reframed(item, part, to);
-    this.partView(item.id, part.id)?.place(next);
+    const parts = reshaped(item, part, to);
+    this.preview({ ...item, parts });
+    const next = parts[item.parts.indexOf(part)];
     this.showFrame(frameOf(item, next), next);
   }
 
@@ -1308,6 +1339,7 @@ export class Viewer {
     if (d.to && d.part.type === 'part')
       act(placePart({ object: d.item.id, part: d.part.id, ...d.to }));
     settle();
+    this.restore([d.item.id]);
   }
 
   private nudge(grip: Grip, by: number) {
@@ -1337,11 +1369,11 @@ export class Viewer {
       this.controls.enabled = true;
     }
     if (this.shaping) {
-      const { item, part } = this.shaping;
+      const { id } = this.shaping.item;
       this.shaping = null;
       this.controls.enabled = true;
-      this.partView(item.id, part.id)?.place(part);
-      this.syncSelection(app());
+      settle();
+      this.restore([id]);
     }
     if (this.towerDrag) {
       this.towerDrag = null;
@@ -1349,15 +1381,11 @@ export class Viewer {
       this.controls.enabled = true;
     }
     if (!this.drag) return;
-    for (const item of this.drag.items) {
-      const group = this.shown.get(item.id)?.group;
-      if (group) this.place(group, item);
-    }
-    this.drawBrackets(this.drag.items);
+    const { ids } = this.drag;
     this.drag = null;
     this.press = null;
     this.controls.enabled = true;
-    this.invalidate();
+    this.restore(ids);
   }
 
   private previewTurn() {
@@ -1369,15 +1397,11 @@ export class Viewer {
       const way = new THREE.Vector3(0, 0, 1).applyQuaternion(this.pivot.quaternion);
       return turnCut(way.toArray() as Vec3, true);
     }
+    const turn = this.pivot.quaternion.toArray() as Quat;
     const c = this.chosen();
-    if (c) {
-      const turn = this.pivot.quaternion.toArray() as Quat;
-      this.partView(id, c.part.id)?.place(reframed(c.item, c.part, { turn }));
-      return this.invalidate();
-    }
-    this.place(entry.group, { ...entry.item, rotation: this.pivot.quaternion.toArray() as Quat });
+    if (c) return this.preview({ ...c.item, parts: reshaped(c.item, c.part, { turn }) });
+    this.preview({ ...entry.item, rotation: turn });
     this.brackets.visible = false;
-    this.invalidate();
   }
 
   private commitTurn() {
@@ -1388,6 +1412,7 @@ export class Viewer {
     const c = this.chosen();
     if (c) act(placePart({ object: id, part: c.part.id, turn }));
     else act(placeObject({ id, rotation: turn }));
+    this.restore([id]);
   }
 
   /**

@@ -3,6 +3,7 @@
  * quick questions (orient, arrange, cut, paint), so a brush stroke never waits for a slice.
  */
 import type { Mesh } from '@alpaca/formats';
+import { failureOf } from '../late.ts';
 import type {
   Config,
   Init,
@@ -52,8 +53,8 @@ async function loadFrom(base: string, threads: boolean): Promise<Files> {
   return { base, threads, wasm, data };
 }
 
-/** Loads and compiles the engine. Cheap to call again, so call it early. */
-export async function loadEngine(threads = true): Promise<Files> {
+/** Loads and compiles the engine, once. */
+async function loadEngine(threads = true): Promise<Files> {
   if (threads && canUseThreads() && !threadsFailed) {
     try {
       files.mt ??= loadFrom(`${root()}mt/`, true);
@@ -93,7 +94,7 @@ class EngineWorker {
     this.threads = threads;
   }
 
-  private start(): Promise<Worker> {
+  start(): Promise<Worker> {
     this.worker ??= loadEngine(this.threads).then((f) => {
       this.threaded = f.threads;
       const w = new Worker(new URL('./worker.ts', import.meta.url), {
@@ -109,7 +110,7 @@ class EngineWorker {
       };
       w.onerror = (e) => {
         e.preventDefault();
-        this.stop(new SliceError(e.message || 'The slicing engine crashed.'));
+        this.stop(new SliceError(failureOf(e, 'The slicing engine crashed.')));
       };
       const threadCount = this.lane === 'tools' ? 2 : 0;
       w.postMessage({ type: 'init', ...f, threadCount } satisfies Init);
@@ -161,6 +162,9 @@ class EngineWorker {
 
 let single: EngineWorker | null = null;
 const lanes = { slice: new EngineWorker('slice'), tools: new EngineWorker('tools') };
+
+/** Loads the engine and has a worker ready for the first plate. */
+export const startEngine = () => lanes.slice.start();
 
 export async function sliceJob(
   job: SliceJob,

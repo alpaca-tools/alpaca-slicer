@@ -266,6 +266,92 @@ describe.skipIf(!existsSync(join(pub, 'engine/schema.json')))('parts', () => {
     await expect(deletePart({})).rejects.toThrow('Say which part');
   });
 
+  describe('that are set up in a body', () => {
+    /** Where a point of the body, as shares of its size, is on the plate. */
+    const inBody = (of: Part, x: number, y: number, z: number) => {
+      const { min, max } = space(of);
+      return [x, y, z].map((v, i) => min[i] + v * (max[i] - min[i]));
+    };
+    const named = (name: string) => now().parts.find((p) => p.name === name)!;
+    const middle = (name: string) => frameOf(now(), named(name)).center;
+
+    it('go where it goes, and change their size with it', async () => {
+      await strengthen({ center_mm: [94, 95, 9], size_mm: 5 });
+      await addPart({ type: 'negative', size_mm: [4, 4, 20], center_mm: [106, 100, 6] });
+      const [body] = now().parts;
+      const r = await changePart({ part: body.id, by_mm: [20, -10, 0] });
+      expect(r.went_along).toEqual(['Strong spot 1', 'Hole']);
+      near(middle('Strong spot 1'), [114, 85, 9]);
+      near(middle('Hole'), [126, 90, 6]);
+      // As with the handles in the view, and as with the fields in the toolbar.
+      await placePart({ object: 'body', part: body.id, size: [60, 20, 24] });
+      const large = now().parts[0];
+      near(space(large).min, [90, 80, 0]);
+      near(middle('Strong spot 1'), inBody(large, 0.3, 0.25, 0.75));
+      near(frameOf(now(), named('Strong spot 1')).size, [10, 5, 10]);
+      near(middle('Hole'), inBody(large, 0.7, 0.5, 0.5));
+      await placePart({ object: 'body', part: body.id, turn: axisAngle([0, 0, 1], 90) });
+      near(middle('Hole'), inBody(now().parts[0], 0.5, 0.7, 0.5));
+      expect(isSpot(named('Strong spot 1'))).toBe(true);
+    });
+
+    it('stay when they are what is moved, or when it only gets a name', async () => {
+      await strengthen({ center_mm: [94, 95, 9], size_mm: 5 });
+      await addPart({ type: 'negative', size_mm: [4, 4, 20], center_mm: [106, 100, 6] });
+      const [body, spot] = now().parts;
+      expect(await changePart({ part: 'Hole', by_mm: [-2, 0, 0] })).not.toHaveProperty(
+        'went_along',
+      );
+      expect(now().parts.slice(0, 2)).toEqual([body, spot]);
+      await changePart({ part: body.id, name: 'Lid' });
+      expect(now().parts[0]).toEqual({ ...body, name: 'Lid' });
+      expect(now().parts[1]).toEqual(spot);
+    });
+
+    it('are those with their middle in it when there are several bodies', async () => {
+      // 30 mm wide from 85 to 115, and beside it another from 125 to 155.
+      const beside = part('beside', { matrix: matrixOf([40, 0, 0], [0, 0, 0, 1], [1, 1, 1]) });
+      start(item('body', { parts: [part('left'), beside] }));
+      const size_mm: [number, number, number] = [6, 6, 6];
+      for (const [name, x, z] of [
+        ['in left', 100, 6],
+        ['in beside', 140, 6],
+        ['over beside', 135, 16],
+        ['into both', 118, 6],
+      ] as const)
+        await addPart({
+          type: 'modifier',
+          name,
+          center_mm: [x, 100, z],
+          size_mm: name === 'into both' ? [20, 6, 6] : size_mm,
+        });
+      const r = await changePart({ part: 'beside', by_mm: [0, 30, 0] });
+      expect(r.went_along).toEqual(['in beside', 'over beside']);
+      near(middle('in left'), [100, 100, 6]);
+      near(middle('into both'), [118, 100, 6]);
+      near(middle('over beside'), [135, 130, 16]);
+    });
+
+    it('are copied with it', async () => {
+      await strengthen({ center_mm: [94, 95, 9], size_mm: 5 });
+      await addPart({ type: 'negative', size_mm: [4, 4, 20], center_mm: [106, 100, 6] });
+      set({ part: now().parts[0].id, selection: ['body'] });
+      await copyPart({});
+      expect(now().parts.map((p) => p.name)).toEqual([
+        'body1',
+        'Strong spot 1',
+        'Hole',
+        'body1 2',
+        'Strong spot 2',
+        'Hole 2',
+      ]);
+      expect(app().part).toBe(now().parts[3].id);
+      expect(new Set(now().parts.map((p) => p.id)).size).toBe(6);
+      near(middle('Hole 2'), [106 - 32, 100, 6]);
+      near(middle('Hole'), [106, 100, 6]);
+    });
+  });
+
   it('gives each piece the areas that lie in it when an object is split', async () => {
     start(
       item('two', {

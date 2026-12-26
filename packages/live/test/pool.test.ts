@@ -220,6 +220,20 @@ describe('the pool', () => {
     expect(log).toHaveLength(4);
   });
 
+  it('tries again with the next job, and no sooner, when a worker doesn’t load', () => {
+    slice(job(4));
+    for (const w of workers) w.onerror({ message: '', preventDefault() {} });
+    expect(log).toEqual(['failed: A worker of the live engine doesn’t load.']);
+    expect(workers).toHaveLength(2);
+    log = [];
+    slice(job(4));
+    expect(workers).toHaveLength(4);
+    workers.splice(0, 2);
+    work();
+    expect(log.pop()).toBe('done');
+    expect(log).toHaveLength(4);
+  });
+
   it('hands over each mesh once and forgets those that are gone', () => {
     slice(job(2));
     slice(job(2));

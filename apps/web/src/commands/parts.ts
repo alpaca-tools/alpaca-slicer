@@ -1,6 +1,7 @@
 /** Parts of an object: areas with settings of their own, holes, and places with or without supports. */
 import { invert, multiply, type PartType } from '@alpaca/formats';
 import { z } from 'zod';
+import { areasOf, carried, reshaped } from '../project/areas.ts';
 import { slotOf } from '../project/filaments.ts';
 import { frameOf, placedAt, reframed } from '../project/frame.ts';
 import {
@@ -199,7 +200,7 @@ export const changePart = command({
   name: 'change_part',
   title: 'Change a part',
   description:
-    'Moves, resizes, turns or renames a part of an object, or makes another kind of it, for example a hole out of a solid part. Leave out what stays. Its settings are changed with change_settings (`object` and `part`), its filament with assign_filament.',
+    'Moves, resizes, turns or renames a part of an object, or makes another kind of it, for example a hole out of a solid part. Leave out what stays. A solid part takes along the areas and holes that are in it. Its settings are changed with change_settings (`object` and `part`), its filament with assign_filament.',
   input: z.object({
     object: objectInput,
     part: z.string().describe('Id or name of the part, from get_project'),
@@ -228,6 +229,7 @@ export const changePart = command({
       part = { ...part, mesh: addMesh(body), matrix, paint: {} };
     }
     const { center } = frameOf(item, part);
+    const from = part.matrix;
     part = reframed(item, part, {
       size: size_mm,
       center: center_mm ?? (by_mm && (center.map((v, i) => v + by_mm[i]) as Vec3)),
@@ -252,13 +254,17 @@ export const changePart = command({
     const now = keep(
       'Change part',
       item,
-      item.parts.map((p) => (p === old ? part : p)),
+      carried(item, old, from, part.matrix).map((p) => (p === old ? part : p)),
       {
         solid: old.type === 'part' || part.type === 'part',
         supports: type === 'support_enforcer',
       },
     );
-    return report(now, part.id);
+    const along = from === part.matrix ? [] : areasOf(item, old);
+    return {
+      ...report(now, part.id),
+      ...(along.length ? { went_along: along.map((p) => p.name) } : {}),
+    };
   },
 });
 
@@ -283,7 +289,7 @@ export const placePart = command({
     keep(
       turn ? 'Turn part' : size ? 'Resize part' : 'Move part',
       item,
-      item.parts.map((p) => (p === part ? reframed(item, p, { center, size, turn }) : p)),
+      reshaped(item, part, { center, size, turn }),
       { solid: part.type === 'part', merge },
     );
   },
@@ -312,7 +318,7 @@ export const deletePart = command({
   },
 });
 
-/** The same thing again beside it, for example for a row of holes. */
+/** The same thing again beside it, for example for a row of holes. A body has its own areas again, too. */
 export const copyPart = command({
   name: 'copy_part',
   title: 'Copy the part',
@@ -327,17 +333,14 @@ export const copyPart = command({
     const { center, size } = frameOf(item, part);
     const room = itemBox(item).max[0] - center[0];
     const step = (size[0] + 2) * (room > size[0] ? 1 : -1);
-    const copy = reframed(
-      item,
-      {
-        ...part,
-        id: newId('t'),
-        name: freeName(item, part.name.replace(/ \d+$/, ''), isSpot(part)),
-      },
-      { center: [center[0] + step, center[1], center[2]] },
-    );
-    keep('Copy part', item, [...item.parts, copy], { solid: part.type === 'part' });
-    set({ part: copy.id });
+    const there = reshaped(item, part, { center: [center[0] + step, center[1], center[2]] });
+    const parts = [...item.parts];
+    for (const old of [part, ...areasOf(item, part)]) {
+      const name = freeName({ ...item, parts }, old.name.replace(/ \d+$/, ''), isSpot(old));
+      parts.push({ ...there[item.parts.indexOf(old)], id: newId('t'), name });
+    }
+    keep('Copy part', item, parts, { solid: part.type === 'part' });
+    set({ part: parts[item.parts.length].id });
   },
 });
 

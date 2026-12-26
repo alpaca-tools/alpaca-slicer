@@ -114,12 +114,13 @@ export function middleBelow(item: Item, point: Vec3, out: Vec3, size: number): V
   return point.map((v, i) => Math.round((v - out[i] * depth) * 100) / 100) as Vec3;
 }
 
+/** Whether a point is inside of an object. Looks a slanted way, which hardly ever meets an edge. */
+export const isIn = (item: Item, point: Vec3): boolean =>
+  !!firstOf(item, point, [0.531, 0.313, 0.787])?.out;
+
 /** How far a point is from the object; 0 inside of it. */
-export function distanceTo(item: Item, point: Vec3): number {
-  // Slanted, so that it hardly ever meets an edge.
-  if (firstOf(item, point, [0.531, 0.313, 0.787])?.out) return 0;
-  return Math.min(...solids(item).map((canvas) => nearest(canvas, point).far));
-}
+export const distanceTo = (item: Item, point: Vec3): number =>
+  isIn(item, point) ? 0 : Math.min(...solids(item).map((canvas) => nearest(canvas, point).far));
 
 /** Whether walls and closed layers leave nothing to fill where an object is only so thick. */
 export function isFull(thickness: number, out: Vec3, config: Config): boolean {

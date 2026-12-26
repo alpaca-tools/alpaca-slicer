@@ -103,7 +103,7 @@ describe.each([
     const { id } = page.lines.at(-1).call;
     await ask('POST', `agent/answer/${id}`, headers(), { percent: 50 });
     await ask('POST', `agent/answer/${id}`, headers(), { result: { layers: 3 } });
-    expect(await done).toEqual({ result: { layers: 3 } });
+    expect(await done).toEqual({ result: { layers: 3 }, page: PAGE.id });
     expect(progress).toHaveBeenCalledWith(50);
     leave();
     // It is gone as soon as its line is closed, and may come again.
@@ -124,8 +124,8 @@ describe.each([
     await open;
     expect((await ask('GET', pathname.replace('/api/', ''), headers())).status).toBe(404);
 
-    const save = agents.call({ name: 'export_file', input: { folder: dir }, outside: true });
-    await vi.waitFor(() => expect(page.lines.at(-1).call.name).toBe('export_file'));
+    const save = agents.call({ name: 'save_file', input: { folder: dir }, outside: true });
+    await vi.waitFor(() => expect(page.lines.at(-1).call.name).toBe('save_file'));
     const file = `agent/file/${page.lines.at(-1).call.id}?name=`;
     const wrong = await ask('POST', `${file}${encodeURIComponent('../x.stl')}`, headers(), 'x');
     expect(wrong.status).toBe(400);
@@ -242,7 +242,7 @@ describe('another program of the same user', () => {
     agents.answer(id, { percent: 10 });
     agents.answer(id, { result: { ok: 1 } });
     await call.text;
-    expect(call.lines).toEqual([{ percent: 10 }, { result: { ok: 1 } }]);
+    expect(call.lines).toEqual([{ percent: 10 }, { result: { ok: 1 }, page: PAGE.id }]);
 
     const bad = await ask('POST', 'agent/call', program, wish);
     await vi.waitFor(() => expect(page.lines.at(-1).call.id).not.toBe(id));

@@ -1,7 +1,7 @@
 /** Models that agents open, and prints that they save. Nothing else can get out or in this way. */
 import { readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import paths, { basename, dirname, join } from 'node:path';
 import { Refusal } from './refusal.ts';
 
 export const LARGEST = 512 * 1024 * 1024;
@@ -12,11 +12,22 @@ const isPrint = (name: string) => /\.gcode\.3mf$/i.test(name);
 
 const infoOf = (path: string) => stat(path).catch(() => null);
 
-/** People write “~/Downloads”. */
-function fullPath(path: unknown): string {
-  const text = String(path).replace(/^~(?=$|[\\/])/, homedir());
+/**
+ * People write “~/Downloads”. A path like \\name\folder leads to another computer, and Windows would
+ * introduce its user there, password and all. An agent may have it from a file, so it stays closed.
+ */
+export function fullPath(
+  path: unknown,
+  { isAbsolute, resolve, sep } = paths,
+  home = homedir(),
+): string {
+  const text = String(path).replace(/^~(?=$|[\\/])/, () => home);
   if (!isAbsolute(text)) throw new Error(`“${path}” is not an absolute path.`);
-  return resolve(text);
+  const full = resolve(text);
+  // Companies may keep the home folder itself on a server.
+  if (/^[\\/]{2}/.test(full) && !(full + sep).startsWith(resolve(home) + sep))
+    throw new Error('Only files on this computer can be opened and saved, none in a network.');
+  return full;
 }
 
 /** The models and prints in a folder, the newest first, for an agent that doesn't know the name. */

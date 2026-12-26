@@ -3,7 +3,6 @@ import { printerType } from '@alpaca/formats';
 import type { PrinterInfo, Status } from '@alpaca/local/types';
 import { z } from 'zod';
 import { duration, summarize } from '../engine/result.ts';
-import type { SliceResult } from '../engine/types.ts';
 import { openInStudio, saveOnCard, startOn } from '../local/client.ts';
 import { type Need, obstacle, presetFor, shortModel, spoolsFor } from '../local/fit.ts';
 import { look } from '../local/printers.ts';
@@ -11,7 +10,7 @@ import { type Asking, app, itemsOn, notify, set } from '../project/store.ts';
 import type { Printer } from '../settings/catalog.ts';
 import { configOf } from '../settings/edit.ts';
 import { at } from '../settings/values.ts';
-import { fileName, plateBy, plateFile, plateNumber, sliced } from './print.ts';
+import { fileName, type PlateFile, plateBy, plateFile, plateNumber } from './print.ts';
 import { command } from './registry.ts';
 import { loaded } from './shared.ts';
 
@@ -29,8 +28,8 @@ export function slicedFor(): Pick<Printer, 'model' | 'nozzle'> {
   };
 }
 
-/** The printer that is meant, once it has said that it can take the plate. */
-async function taker(name?: string): Promise<{ printer: PrinterInfo; status: Status }> {
+/** The printer that is meant, once it has said that it can take the plate. `now` asks it in any case. */
+async function taker(name?: string, now = true): Promise<{ printer: PrinterInfo; status: Status }> {
   const printers = app().local?.printers ?? [];
   if (!printers.length)
     throw new Error('No printers are set up on this computer yet. The README says how.');
@@ -50,15 +49,15 @@ async function taker(name?: string): Promise<{ printer: PrinterInfo; status: Sta
         ? `Say which printer: ${list(fitting)}.`
         : `The plate is sliced for the ${shortModel(plate.model)}, and none of the printers is one: ${list(printers)}.`,
     );
-  const status = await look(printer.name, true);
+  const status = await look(printer.name, now);
   const why = obstacle(printer, status, plate);
   if (why) throw new Error(`${printer.name} can’t take this plate: ${why}.`);
   return { printer, status };
 }
 
 /** The filaments that a sliced plate prints with. */
-function needsOf(result: SliceResult): Need[] {
-  const { schema, catalog, project } = loaded();
+function needsOf({ result, project }: PlateFile): Need[] {
+  const { schema, catalog } = loaded();
   const config = configOf(schema, catalog, project);
   return result.report.stats!.filamentMm.flatMap((mm, slot) => {
     if (!(mm > 0)) return [];
@@ -108,10 +107,12 @@ export const openStudio = command({
     keys: 'mod+p',
     when: () => !!app().local?.studio && itemsOn(app().project, app().plate).length > 0,
   },
-  async run({ plate }) {
+  async run({ plate }, { signal }) {
     const target = plateBy(plate);
     const file = fileName('gcode.3mf', target.number);
-    await openInStudio(file, await plateFile(target.plate.id));
+    const { bytes } = await plateFile(target.plate.id, signal);
+    signal?.throwIfAborted();
+    await openInStudio(file, bytes);
     notify('Opened in Bambu Studio. Send it to the printer from there.');
     return { opened: file };
   },
@@ -171,12 +172,14 @@ export const saveToPrinter = command({
   effect: 'consequential',
   local: true,
   async run({ printer: name, plate }, { signal }) {
-    const { printer, status } = await taker(name);
+    const { printer } = await taker(name);
     const target = plateBy(plate);
     const file = fileName('gcode.3mf', target.number);
-    const bytes = await plateFile(target.plate.id);
-    const not = missing(needsOf(await sliced(target.plate.id)), status);
-    const { replaced } = await send(printer.name, file, bytes, signal);
+    const made = await plateFile(target.plate.id, signal);
+    // Slicing may have taken a while.
+    const { status } = await taker(printer.name, false);
+    const not = missing(needsOf(made), status);
+    const { replaced } = await send(printer.name, file, made.bytes, signal);
     notify(
       `Saved on ${printer.name}${replaced ? ', over the file with that name' : ''}. Start it on the printer’s display.${not.length ? ` There is no ${not.join(' or ')} loaded yet.` : ''}`,
     );
@@ -189,6 +192,9 @@ export const saveToPrinter = command({
   },
 });
 
+/** Someone is being asked, or what they said yes to is on its way. */
+let starting = false;
+
 export const startPrint = command({
   name: 'start_print',
   title: 'Print now',
@@ -198,47 +204,61 @@ export const startPrint = command({
   effect: 'consequential',
   local: true,
   async run({ printer: name, plate }, { signal }) {
-    const { printer, status } = await taker(name);
-    if (!printer.takes_jobs)
-      throw new Error(
-        `${printer.name} isn’t set up for starting prints from here. Open the plate in Bambu Studio, or save it on the SD card and start it on the display.`,
-      );
-    if (app().asking) throw new Error('Another print is waiting for the user’s click.');
-    const target = plateBy(plate);
-    const file = fileName('gcode.3mf', target.number);
-    const bytes = await plateFile(target.plate.id);
-    const result = await sliced(target.plate.id);
-    const { schema, catalog, project } = loaded();
-    const { seconds, grams } = summarize(result, configOf(schema, catalog, project));
-    const needs = needsOf(result);
-    const yes = await new Promise<Parameters<Asking['answer']>[0]>((resolve) => {
-      signal?.addEventListener('abort', () => resolve(null), { once: true });
-      set({
-        asking: {
-          printer: printer.name,
-          title: `${file.replace(/\.gcode\.3mf$/, '')}, ${duration(seconds)}, ${Math.round(grams)} g`,
-          plate: project.bedType,
-          needs,
-          spools: status.spools,
-          slots: spoolsFor(needs, status.spools).map((s) => s?.slot ?? null),
-          answer: resolve,
-        },
-      });
-    });
-    set({ asking: null });
-    if (!yes) return { started: false, reason: 'The user decided against it.' };
-    // The printer wants a place for every filament of the project, up to the last one it prints.
-    const slots: number[] = Array(needs.at(-1)!.slot + 1).fill(-1);
-    needs.forEach((need, i) => {
-      slots[need.slot] = yes.slots[i];
-    });
-    await send(printer.name, file, bytes, signal);
-    const { levelling, timelapse } = yes;
-    await startOn(printer.name, { file, slots, levelling, timelapse });
-    notify(`${printer.name} has started to print.`);
-    return { started: true, printer: printer.name, file };
+    // Otherwise someone could say yes to one and get another.
+    if (starting)
+      throw new Error('Another print still waits for a yes, or is on its way to the printer.');
+    starting = true;
+    try {
+      return await askAndStart(name, plate, signal);
+    } finally {
+      starting = false;
+    }
   },
 });
+
+async function askAndStart(name?: string, number?: number, signal?: AbortSignal) {
+  const { printer } = await taker(name);
+  if (!printer.takes_jobs)
+    throw new Error(
+      `${printer.name} isn’t set up for starting prints from here. Open the plate in Bambu Studio, or save it on the SD card and start it on the display.`,
+    );
+  const target = plateBy(number);
+  const file = fileName('gcode.3mf', target.number);
+  const made = await plateFile(target.plate.id, signal);
+  // Slicing may have taken a while, and someone may have changed a spool meanwhile.
+  const { status } = await taker(printer.name, false);
+  const { schema, catalog } = loaded();
+  const { seconds, grams } = summarize(made.result, configOf(schema, catalog, made.project));
+  const needs = needsOf(made);
+  signal?.throwIfAborted();
+  const yes = await new Promise<Parameters<Asking['answer']>[0]>((resolve) => {
+    signal?.addEventListener('abort', () => resolve(null), { once: true });
+    set({
+      asking: {
+        printer: printer.name,
+        title: `${file.replace(/\.gcode\.3mf$/, '')}, ${duration(seconds)}, ${Math.round(grams)} g`,
+        plate: made.project.bedType,
+        needs,
+        spools: status.spools,
+        slots: spoolsFor(needs, status.spools).map((s) => s?.slot ?? null),
+        answer: resolve,
+      },
+    });
+  });
+  set({ asking: null });
+  if (!yes) return { started: false, reason: 'The user decided against it.' };
+  // The printer wants a place for every filament of the project, up to the last one it prints.
+  const slots: number[] = Array(needs.at(-1)!.slot + 1).fill(-1);
+  needs.forEach((need, i) => {
+    slots[need.slot] = yes.slots[i];
+  });
+  await send(printer.name, file, made.bytes, signal);
+  signal?.throwIfAborted();
+  const { levelling, timelapse } = yes;
+  await startOn(printer.name, { file, slots, levelling, timelapse });
+  notify(`${printer.name} has started to print.`);
+  return { started: true, printer: printer.name, file };
+}
 
 /** So that ⌘K finds each printer by its name. */
 export function offerPrinters() {

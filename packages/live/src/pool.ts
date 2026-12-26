@@ -30,6 +30,8 @@ interface Member {
   todo: Task[];
   /** What it has in hand, in this order. */
   sent: Task[];
+  /** It didn't load, so there has to be another one before the next job. */
+  absent?: boolean;
 }
 
 interface Run {
@@ -70,7 +72,8 @@ export class Pool {
     worker.onmessage = (e: MessageEvent<FromWorker>) => this.hear(index, member, e.data);
     worker.onerror = (e) => {
       e.preventDefault();
-      this.fail(index, e.message || 'A worker of the live engine crashed.');
+      // There are no words for a file that doesn't load. It wouldn't at once again either.
+      this.fail(index, e.message || 'A worker of the live engine doesn’t load.', !!e.message);
     };
     this.tell(member, { type: 'start', module: this.module, now: this.now });
     return member;
@@ -117,6 +120,7 @@ export class Pool {
     const kept = new Set(keep);
     for (const id of this.meshes.keys()) if (!kept.has(id)) this.meshes.delete(id);
     const used = new Set(job.objects.flatMap((o) => o.parts.map((p) => p.mesh)));
+    this.members = this.members.map((m, i) => (m.absent ? this.start(i) : m));
     for (const m of this.members) {
       for (const id of m.meshes) if (!kept.has(id)) m.meshes.delete(id);
       for (const id of used) {
@@ -212,10 +216,12 @@ export class Pool {
   }
 
   /** After a failure the engine's memory can't be trusted, so the worker goes. */
-  private fail(index: number, message: string) {
+  private fail(index: number, message: string, again = true) {
     const { run } = this;
-    this.members[index].worker.terminate();
-    this.members[index] = this.start(index);
+    const member = this.members[index];
+    member.worker.terminate();
+    if (again) this.members[index] = this.start(index);
+    else member.absent = true;
     this.pieces = [];
     this.props = [];
     this.stop();

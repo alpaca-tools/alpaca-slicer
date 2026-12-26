@@ -1,6 +1,7 @@
 /** What the live engine gets to see of the project: like the job for Orca, but copies are named only once. */
 import { type Mat4, multiply } from '@alpaca/formats';
 import type { LiveJob, LiveObject } from '@alpaca/live';
+import { inOrder } from '../project/areas.ts';
 import { itemBox, itemMatrix } from '../project/meshes.ts';
 import type { Item, Project } from '../project/types.ts';
 import type { Catalog } from '../settings/catalog.ts';
@@ -15,12 +16,8 @@ export function liveObject(item: Item, heights?: number[]): LiveObject {
   const x = (min[0] + max[0]) / 2;
   const y = (min[1] + max[1]) / 2;
   const m = itemMatrix(item);
-  // The engine needs a solid part first: it stands for the object.
-  const parts = [...item.parts].sort(
-    (a, b) => Number(b.type === 'part') - Number(a.type === 'part'),
-  );
   return {
-    parts: parts.map((p) => {
+    parts: inOrder(item.parts).map((p) => {
       const matrix = multiply(m, p.matrix);
       matrix[12] -= x;
       matrix[13] -= y;

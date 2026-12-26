@@ -3,6 +3,8 @@ import { boxOf, paintOn, splitBodies } from '@alpaca/formats';
 import { z } from 'zod';
 import { arrangeObjects, orientObject } from '../engine/client.ts';
 import { jobObject, plateConfig } from '../engine/job.ts';
+import { failureOf } from '../late.ts';
+import { inOrder } from '../project/areas.ts';
 import {
   addItems,
   addModelFile,
@@ -49,18 +51,35 @@ export const bed = () => bedOf(machine());
 
 let parser: Worker | null = null;
 let parseId = 0;
-function parse(name: string, bytes: Uint8Array): Promise<ProjectFile> {
+
+/** Reads files without holding up the page. */
+export function startParser(): Worker {
   parser ??= new Worker(new URL('../project/parse.worker.ts', import.meta.url), { type: 'module' });
+  return parser;
+}
+
+function parse(name: string, bytes: Uint8Array): Promise<ProjectFile> {
+  const w = startParser();
   const id = ++parseId;
-  const w = parser;
   return new Promise((resolve, reject) => {
+    const end = () => {
+      w.removeEventListener('message', answer);
+      w.removeEventListener('error', failed);
+    };
     const answer = (e: MessageEvent<{ id: number; file?: ProjectFile; error?: string }>) => {
       if (e.data.id !== id) return;
-      w.removeEventListener('message', answer);
+      end();
       if (e.data.file) resolve(e.data.file);
       else reject(new Error(e.data.error));
     };
+    const failed = (e: Event) => {
+      end();
+      w.terminate();
+      if (parser === w) parser = null;
+      reject(new Error(failureOf(e, `${name} can’t be read.`)));
+    };
     w.addEventListener('message', answer);
+    w.addEventListener('error', failed);
     w.postMessage({ id, name, bytes }, [bytes.buffer as ArrayBuffer]);
   });
 }
@@ -522,9 +541,7 @@ export const arrange = command({
       items: project.items.map((i) => {
         const r = places.get(i.id);
         if (!r?.moved) return i;
-        const first = [...i.parts].sort(
-          (a, b) => Number(b.type === 'part') - Number(a.type === 'part'),
-        )[0];
+        const [first] = inOrder(i.parts);
         // The engine speaks of the first part's origin, which turns around the object's centre.
         const turned: Item = {
           ...i,

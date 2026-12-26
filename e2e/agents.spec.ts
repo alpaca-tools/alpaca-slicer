@@ -1,14 +1,15 @@
 /** “Add MCP”, with the program as people get it: packed, and started by an agent. */
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer as createSite } from 'node:http';
 import { type AddressInfo, createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
-import { expect } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 import { strFromU8, unzipSync } from 'fflate';
 import { PORT } from '../packages/local/src/site.ts';
-import { test as base, cube, open, sliced, start } from './helpers.ts';
+import { test as base, cube, open, run, sliced, start } from './helpers.ts';
 
 const PACKED = join(import.meta.dirname, '../node_modules/.cache/alpaca-mcp/server/index.js');
 
@@ -22,7 +23,8 @@ interface Desk {
   /** A folder of the user, with a model in it. */
   folder: string;
   port: number;
-  agent(name: string): Promise<Agent>;
+  /** `site` is the website that its program knows. */
+  agent(name: string, site?: string): Promise<Agent>;
 }
 
 const test = base.extend<{ desk: Desk }>({
@@ -39,7 +41,7 @@ const test = base.extend<{ desk: Desk }>({
       route.continue({ url: route.request().url().replace(`:${PORT}`, `:${port}`) }),
     );
     const agents: Agent[] = [];
-    const agent = async (name: string) => {
+    const agent: Desk['agent'] = async (name, site = new URL(baseURL!).origin) => {
       const client = new Client({ name, version: '1.0.0' });
       await client.connect(
         new StdioClientTransport({
@@ -50,7 +52,7 @@ const test = base.extend<{ desk: Desk }>({
             ...(process.env as Record<string, string>),
             ALPACA_PORT: String(port),
             ALPACA_HOME: join(folder, 'home'),
-            ALPACA_SITE: new URL(baseURL!).origin,
+            ALPACA_SITE: site,
             BROWSER: 'none',
           },
         }),
@@ -81,6 +83,14 @@ const test = base.extend<{ desk: Desk }>({
     expect(errors).toEqual([]);
   },
 });
+
+const cubeOf = (desk: Desk) => ({ path: join(desk.folder, 'models', 'cube.stl') });
+
+/** Lets the agents of the desk into a page. */
+async function connect(page: Page) {
+  await page.getByRole('button', { name: 'Add MCP' }).click();
+  await page.getByRole('button', { name: 'Connect this tab' }).click();
+}
 
 test('tells how to add the slicer to Claude and other programs', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
@@ -113,8 +123,7 @@ test('tells how to add the slicer to Claude and other programs', async ({ page, 
 test('an agent works in the tab that the user has connected', async ({ page, desk }) => {
   await start(page);
   await open(page, cube());
-  await page.getByRole('button', { name: 'Add MCP' }).click();
-  await page.getByRole('button', { name: 'Connect this tab' }).click();
+  await connect(page);
   await expect(page.getByText('Looking for Claude…')).toBeVisible();
   const claude = await desk.agent('claude-ai');
   await expect(page.getByText('Claude is connected')).toBeVisible({ timeout: 15_000 });
@@ -124,7 +133,7 @@ test('an agent works in the tab that the user has connected', async ({ page, des
   expect((await claude.use('get_project')).plates[0].objects).toHaveLength(1);
   const models = join(desk.folder, 'models');
   expect((await claude.use('open_model', { path: models })).models).toEqual(['cube.stl']);
-  const { opened, plates } = await claude.use('open_model', { path: join(models, 'cube.stl') });
+  const { opened, plates } = await claude.use('open_model', cubeOf(desk));
   expect(opened).toHaveLength(1);
   expect(plates[0].objects.map((o: { id: string }) => o.id)).toContain(opened[0]);
   const { results } = await claude.use('run_commands', {
@@ -146,7 +155,7 @@ test('an agent works in the tab that the user has connected', async ({ page, des
   const wish = { format: 'gcode.3mf', name: 'Two cubes', folder: desk.folder };
   const save = () => claude.use('save_file', wish);
   await expect(
-    claude.use('run_commands', { steps: [{ command: 'export_file', input: { format: 'stl' } }] }),
+    claude.use('run_commands', { steps: [{ command: 'save_file', input: { format: 'stl' } }] }),
   ).rejects.toThrow('has a tool of its own');
   const files = [await save(), await save()];
   expect(files.map((f) => f.saved)).toEqual(['Two cubes.gcode.3mf', 'Two cubes 2.gcode.3mf']);
@@ -178,7 +187,7 @@ test('an agent gets a page of its own when none is open', async ({ page, desk })
   await page.getByRole('button', { name: 'Claude Code' }).click();
   await expect(page.getByText('It works in this tab.')).toBeVisible();
   await page.keyboard.press('Escape');
-  await claude.use('open_model', { path: join(desk.folder, 'models', 'cube.stl') });
+  await claude.use('open_model', cubeOf(desk));
   await claude.use('run_commands', { steps: [{ command: 'slice' }] });
   await sliced(page);
 
@@ -190,4 +199,74 @@ test('an agent gets a page of its own when none is open', async ({ page, desk })
     timeout: 15_000,
   });
   expect((await code.use('get_project')).plates[0].objects[0].name).toBe('cube');
+});
+
+test('no other website gets agents to work in a slicer that it has in a frame', async ({
+  page,
+  baseURL,
+}) => {
+  const site = createSite((_, response) => {
+    response.writeHead(200, { 'Content-Type': 'text/html' });
+    response.end(`<iframe src="${baseURL}#agents" width="1200" height="700"></iframe>`);
+  }).listen(0, '127.0.0.1');
+  await new Promise((resolve) => site.once('listening', resolve));
+  const asked: string[] = [];
+  page.on('request', (r) => r.url().includes(`:${PORT}/`) && asked.push(r.url()));
+  await page.goto(`http://127.0.0.1:${(site.address() as AddressInfo).port}/`);
+  const frame = page.frameLocator('iframe');
+  await frame.getByRole('button', { name: 'Add MCP' }).click();
+  await frame.getByRole('button', { name: 'Connect this tab' }).click();
+  await expect(frame.getByText('Open the slicer in a tab of its own')).toBeVisible();
+  expect(asked).toEqual([]);
+  site.closeAllConnections();
+  site.close();
+});
+
+test('an open page goes on when the website has got a new version', async ({
+  browser,
+  desk,
+  baseURL,
+}) => {
+  let updated = false;
+  const site = createSite(async (request, response) => {
+    // The files of the version before are gone.
+    if (updated && request.url!.startsWith('/assets/')) return response.writeHead(404).end();
+    const file = await fetch(new URL(request.url!, baseURL));
+    response.writeHead(file.status, { 'Content-Type': file.headers.get('content-type') ?? '' });
+    response.end(Buffer.from(await file.arrayBuffer()));
+  }).listen(0, '127.0.0.1');
+  await new Promise((resolve) => site.once('listening', resolve));
+  const { port } = site.address() as AddressInfo;
+  const claude = await desk.agent('claude-ai', `http://127.0.0.1:${port}`);
+  // In this one the browser keeps files, as it does for people.
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  await page.goto(`http://localhost:${desk.port}/`);
+  await page.waitForFunction(() =>
+    ['pictures', 'parse.worker'].every((name) =>
+      performance.getEntriesByType('resource').some((r) => r.name.includes(`/${name}-`)),
+    ),
+  );
+  updated = true;
+  expect((await fetch(`http://localhost:${desk.port}/assets/x.js`)).status).toBe(404);
+
+  await claude.use('open_model', cubeOf(desk));
+  // A change ends what the engine is busy with, and it needs a new worker for the next plate.
+  const another = page.waitForEvent('worker', (w) => w.url().includes('/worker-'));
+  const steps = [{ command: 'duplicate_objects', input: { copies: 8 } }, { command: 'slice' }];
+  const slicing = claude.use('run_commands', { steps });
+  await page.waitForFunction(() => {
+    const button = document.querySelector<HTMLElement>('.actions .primary');
+    return /^[1-9]\d?%$/.test(button?.style.getPropertyValue('--done') ?? '');
+  });
+  await run(page, 'change_settings', { settings: { wall_loops: 6 } });
+  await another;
+  expect((await slicing).results[1].result.layers).toBe(100);
+  const { path } = await claude.use('save_file', { format: 'gcode.3mf', folder: desk.folder });
+  const file = unzipSync(readFileSync(path));
+  expect(strFromU8(file['Metadata/plate_1.gcode'])).toMatch(/; wall_loops = 6/);
+  expect(file['Metadata/plate_1.png'].length).toBeGreaterThan(1000);
+  await context.close();
+  site.closeAllConnections();
+  site.close();
 });
