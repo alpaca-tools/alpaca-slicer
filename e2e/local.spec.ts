@@ -82,7 +82,7 @@ const test = base.extend<{ bench: Bench }>({
 });
 
 const gcodeIn = (file: Uint8Array) => strFromU8(unzipSync(file)['Metadata/plate_1.gcode']);
-const ways = (page: Page) => page.getByRole('button', { name: '▾' }).click();
+const ways = (page: Page) => page.locator('.primary.more').click();
 
 test('opens the plate in Bambu Studio', async ({ page, bench }) => {
   await start(page);

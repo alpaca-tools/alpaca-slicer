@@ -215,7 +215,7 @@ export function Actions() {
       </button>
       <Pop
         className="primary more"
-        label="▾"
+        label={<span aria-hidden="true">▾</span>}
         title={studio ? 'Other ways to print' : 'Other files'}
         wide={studio}
       >

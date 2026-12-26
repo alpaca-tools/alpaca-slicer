@@ -88,9 +88,17 @@ export function Pop({ label, className = '', title, wide, side = 'top', children
     place();
     const watch = new ResizeObserver(place);
     if (panel.current) watch.observe(panel.current);
+    // The text may get another line meanwhile. The menu makes room for it, but does not jump back.
+    const text = button.current?.closest('.bottom')?.querySelector('.words');
+    const grown = new ResizeObserver(() => {
+      const bottom = panel.current?.getBoundingClientRect().bottom ?? 0;
+      if (text && text.getBoundingClientRect().top < bottom) place();
+    });
+    if (text) grown.observe(text);
     addEventListener('resize', place);
     return () => {
       watch.disconnect();
+      grown.disconnect();
       removeEventListener('resize', place);
     };
   }, [open, side]);
@@ -113,6 +121,7 @@ export function Pop({ label, className = '', title, wide, side = 'top', children
         id={id}
         popover="auto"
         role="dialog"
+        aria-label={title ?? (typeof label === 'string' ? label : undefined)}
         className={`pop${wide ? ' wide' : ''}`}
         // Before it opens, or it would show empty and in the wrong place for a moment. But only after it has
         // closed, or the focus would vanish with what is in it, and not go back to the button.
