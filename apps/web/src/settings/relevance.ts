@@ -14,7 +14,7 @@ const RULES: Rule[] = [
   [/^raft_(?!layers)/, (c) => num(c.raft_layers) > 0],
   [/^ironing_(?!type)/, (c) => at(c.ironing_type) !== 'no ironing'],
   [/^(seam_slope_(?!type)|scarf_)/, (c) => at(c.seam_slope_type) !== 'none'],
-  [/^fuzzy_skin_/, (c) => at(c.fuzzy_skin) !== 'none' && at(c.fuzzy_skin) !== 'disabled_fuzzy'],
+  [/^fuzzy_skin_/, (c) => at(c.fuzzy_skin) !== 'disabled_fuzzy'],
   [
     /^(prime_tower_|wipe_tower_(?!type|x|y))/,
     (c) => bool(c.enable_prime_tower) && [c.filament_colour ?? []].flat().length > 1,
@@ -48,5 +48,7 @@ const RULES: Rule[] = [
   [/^toolchange_cyclic/, (c) => at(c.toolchange_ordering) === 'cyclic'],
 ];
 
-export const matters = (key: string, config: Config): boolean =>
-  RULES.every(([pattern, rule]) => !pattern.test(key) || rule(config));
+/** `rough` says whether a rough surface is painted on something: only then “only where painted” counts. */
+export const matters = (key: string, config: Config, rough = false): boolean =>
+  RULES.every(([pattern, rule]) => !pattern.test(key) || rule(config)) &&
+  !(!rough && key.startsWith('fuzzy_skin_') && at(config.fuzzy_skin) === 'none');

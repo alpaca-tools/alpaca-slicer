@@ -2,13 +2,22 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Mat4 } from '@alpaca/formats';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { clearPaint, paintedAbove, paintObject } from '../src/commands/paint.ts';
-import { assignFilament, setFilament } from '../src/commands/settings.ts';
+import {
+  clearPaint,
+  paintedAbove,
+  paintObject,
+  paintRough,
+  paintSeam,
+  paintSupports,
+  startPainting,
+} from '../src/commands/paint.ts';
+import { assignFilament, changeSettings, setFilament } from '../src/commands/settings.ts';
 import type { Schema } from '../src/engine/types.ts';
 import { addMesh } from '../src/project/meshes.ts';
 import { app, emptyProject, set, step } from '../src/project/store.ts';
 import type { Item, Part } from '../src/project/types.ts';
 import { Catalog } from '../src/settings/catalog.ts';
+import { configOf } from '../src/settings/edit.ts';
 import { wholeLayers } from '../src/settings/heights.ts';
 
 const pub = join(import.meta.dirname, '../public');
@@ -80,6 +89,84 @@ describe.skipIf(!existsSync(join(pub, 'engine/schema.json')))('commands', () => 
     });
   const paintOn = (i = 0, p = 0) => app().project.items[i].parts[p].paint.color;
   beforeEach(() => start(item('cube')));
+
+  describe('marks for supports, the seam and a rough surface', () => {
+    const now = (key: string) => {
+      const { project } = app();
+      return configOf(schema, catalog, project)[key];
+    };
+
+    it('switches supports on for the marked places only', async () => {
+      const r = await paintSupports({ mark: 'support', facing: 'left' });
+      expect(r).toEqual({
+        object: 'cube',
+        surface: [
+          { mark: 'automatic', mm2: 500, share: '83.3 %' },
+          { mark: 'support', mm2: 100, share: '16.7 %' },
+        ],
+        note: 'Supports are printed only where they are marked.',
+      });
+      expect(app().project.items[0].parts[0].paint.support).toHaveLength(2);
+      expect([now('enable_support'), now('support_type')]).toEqual(['1', 'tree(manual)']);
+      // All of that was one step.
+      expect(step(true)).toBe('Paint supports');
+      expect(now('enable_support')).toBe('0');
+      expect(app().project.items[0].parts[0].paint.support).toBeUndefined();
+    });
+
+    it('leaves supports that are on as they are', async () => {
+      await changeSettings({ settings: { enable_support: true, support_type: 'normal(auto)' } });
+      const r = await paintSupports({ mark: 'support', facing: 'left' });
+      expect(r).not.toHaveProperty('note');
+      expect(now('support_type')).toBe('normal(auto)');
+    });
+
+    it('says when marks have no effect', async () => {
+      const r = await paintSupports({ mark: 'no_support', facing: 'left' });
+      expect(r.note).toMatch(/Supports are off/);
+      expect(now('enable_support')).toBe('0');
+      expect(await paintSupports({ mark: 'automatic' })).toMatchObject({
+        surface: [{ mark: 'automatic', share: '100 %' }],
+      });
+    });
+
+    it('lets walls be rough where they are marked', async () => {
+      await changeSettings({ settings: { fuzzy_skin: 'disabled_fuzzy' } });
+      await paintRough({ mark: 'rough', from_height: 4, to_height: 6 });
+      expect(now('fuzzy_skin')).toBe('none');
+      await clearPaint({ what: 'fuzzy_skin' });
+      expect(app().project.items[0].parts[0].paint).toEqual({});
+    });
+
+    it('keeps each kind of paint to itself', async () => {
+      await paintSeam({ mark: 'seam', facing: 'back' });
+      await paintObject({ filament: 2, facing: 'back' });
+      const { paint } = app().project.items[0].parts[0];
+      expect(Object.keys(paint).sort()).toEqual(['color', 'seam']);
+      expect(paint.seam).toEqual([
+        [8, '4'],
+        [9, '4'],
+      ]);
+      await clearPaint({ what: 'seam' });
+      expect(Object.keys(app().project.items[0].parts[0].paint)).toEqual(['color']);
+      expect(await clearPaint({ what: 'seam' })).toMatchObject({ cleared: false });
+    });
+
+    it('opens the brush with what is most likely wanted', async () => {
+      set({ selection: [] });
+      await startPainting.support({});
+      expect(app()).toMatchObject({ tool: 'paint', selection: ['cube'] });
+      expect(app().paint).toMatchObject({ layer: 'support', state: 1 });
+      await changeSettings({ settings: { enable_support: true, support_type: 'tree(auto)' } });
+      await startPainting.color({});
+      set((s) => ({ paint: { ...s.paint, brush: 'height' } }));
+      await startPainting.support({});
+      expect(app().paint).toMatchObject({ layer: 'support', state: 2, brush: 'circle' });
+      expect(app().hidden).toContain('Seam');
+      await startPainting.seam({});
+      expect(app().hidden).not.toContain('Seam');
+    });
+  });
 
   describe('paint_object', () => {
     it('paints what faces a way, in one step that can be undone', async () => {
@@ -153,7 +240,7 @@ describe.skipIf(!existsSync(join(pub, 'engine/schema.json')))('commands', () => 
 
     it('says what is wrong', async () => {
       await expect(paintObject({ filament: 4 })).rejects.toThrow('There are 3 filaments');
-      await expect(paintObject({ filament: 2, part: 'x' })).rejects.toThrow('has no part x');
+      await expect(paintObject({ filament: 2, part: 'x' })).rejects.toThrow('has no part “x”');
       await expect(paintObject({ filament: 2, colour: 'red' } as never)).rejects.toThrow('colour');
       start(item('a'), item('b'));
       await expect(paintObject({ filament: 2 })).rejects.toThrow('Say which object');

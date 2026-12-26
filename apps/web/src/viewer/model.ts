@@ -24,6 +24,11 @@ export function geometryOf(mesh: string): THREE.BufferGeometry {
 /** What the marks for supports and seams look like: wanted here, and not here. */
 export const MARKS = ['#3d7bea', '#e2504a'];
 
+/** While marks are painted, objects are grey, so that every mark stands out. */
+export const BARE = '#c3c6d2';
+/** What needs supports: surfaces that hang over by more than this. The angle goes after the colour, like `~30`. */
+const OVERHANG = '#f2a03d';
+
 export const colorOf = (project: Project, item: Item, part: Part): string =>
   (project.filaments[slotOf(item, part)] ?? project.filaments[0])?.color ?? '#9e9e9e';
 
@@ -49,15 +54,20 @@ export const inksOf =
   (state: number): string =>
     (layer === 'color' ? project.filaments[state - 1]?.color : MARKS[state - 1]) ?? '#9e9e9e';
 
-const HELPERS: Record<Exclude<PartType, 'part'>, string> = {
+/** What isn't printed itself but changes how things are printed. */
+export const HELPERS: Record<Exclude<PartType, 'part'>, string> = {
   negative: '#8f95a8',
   modifier: '#e0b63c',
   support_blocker: MARKS[1],
   support_enforcer: MARKS[0],
 };
 
-/** Where the object stands, as far as it changes how it is drawn. */
-export type Look = '' | 'outside' | 'skipped' | 'ghost';
+/**
+ * Where the object stands, as far as it changes how it is drawn. Areas and holes shine through their object
+ * while it is selected (`seen`), and more so while they are selected themselves (`chosen`).
+ */
+export type Look = '' | 'outside' | 'skipped' | 'ghost' | 'seen' | 'chosen';
+const SHINE: Partial<Record<Look, number>> = { seen: 0.22, chosen: 0.42 };
 
 /** Very dark filament is lifted a little, or its shape would vanish. */
 function visible(color: string): THREE.Color {
@@ -99,14 +109,42 @@ function addBands(m: THREE.Material, bands: string[]) {
   };
 }
 
+/** Tints what faces down and is less steep than so many degrees, unless it lies on the plate. */
+function addOverhangs(m: THREE.Material, degrees: number) {
+  const color = new THREE.Color(OVERHANG);
+  m.customProgramCacheKey = () => 'overhangs';
+  m.onBeforeCompile = (shader) => {
+    shader.uniforms.overhang = { value: color };
+    shader.uniforms.least = { value: Math.cos((degrees * Math.PI) / 180) };
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vPlace;')
+      .replace(
+        '#include <project_vertex>',
+        '#include <project_vertex>\nvPlace = (modelMatrix * vec4(transformed, 1.0)).xyz;',
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        '#include <common>\nvarying vec3 vPlace;\nuniform vec3 overhang;\nuniform float least;',
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        vec3 faces = normalize(cross(dFdx(vPlace), dFdy(vPlace)));
+        if (-faces.z > least && vPlace.z > 0.1) diffuseColor.rgb = overhang;`,
+      );
+  };
+}
+
 const materials = new Map<string, THREE.MeshStandardMaterial>();
-/** `color` may have bands (see above) after it. `over` is for paint on a surface. */
+/** `color` may have bands or the angle of overhangs (see above) after it. `over` is for paint on a surface. */
 export function materialFor(color: string, type: PartType, state: Look, over = false) {
   const key = `${type === 'part' ? color : type}|${state}|${over}`;
   let m = materials.get(key);
   if (m) return m;
   const helper = type !== 'part';
-  const [base, ...bands] = color.split('|');
+  const [base, ...bands] = color.replace(/~.*/, '').split('|');
+  const steep = /~(.+)/.exec(color);
   m = new THREE.MeshStandardMaterial({
     color: helper ? new THREE.Color(HELPERS[type]) : visible(base),
     flatShading: true,
@@ -114,13 +152,21 @@ export function materialFor(color: string, type: PartType, state: Look, over = f
     metalness: 0,
     side: THREE.DoubleSide,
     transparent: helper || state === 'skipped' || state === 'ghost',
-    opacity: helper ? 0.3 : state === 'skipped' ? 0.28 : state === 'ghost' ? 0.14 : 1,
+    opacity: helper
+      ? (SHINE[state] ?? 0.3)
+      : state === 'skipped'
+        ? 0.28
+        : state === 'ghost'
+          ? 0.14
+          : 1,
     depthWrite: !helper && state !== 'ghost' && state !== 'skipped',
+    depthTest: !SHINE[state],
     polygonOffset: over,
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -1,
   });
-  if (!helper) addBands(m, bands);
+  if (!helper && steep) addOverhangs(m, Number(steep[1]));
+  else if (!helper) addBands(m, bands);
   if (state === 'outside') {
     m.emissive.set('#d3202a');
     m.emissiveIntensity = 0.55;

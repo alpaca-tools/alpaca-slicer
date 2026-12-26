@@ -4,6 +4,7 @@ import './ui/style.css';
 import { startAgent } from './agent/webmcp.ts';
 import { boot } from './boot.ts';
 import './commands/objects.ts';
+import './commands/parts.ts';
 import './commands/print.ts';
 import './commands/settings.ts';
 import { isolate } from './isolate.ts';

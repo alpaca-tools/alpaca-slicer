@@ -24,6 +24,11 @@ export const FEATURE_COLORS: Record<FeatureName, number> = {
   Custom: 0x5ec7a0,
 };
 
+/** For marks on a line: dark on light colours, and light on dark ones. */
+export const SEAM_COLOR = 0x1b1730;
+export const against = (c: number): number =>
+  (c >> 16) * 0.3 + ((c >> 8) & 255) * 0.59 + (c & 255) * 0.11 > 90 ? SEAM_COLOR : 0xffffff;
+
 /** From slow, thin or short to fast, thick or long. Ordered in lightness too, so it reads without hue. */
 const RAMP = [0x2b2f77, 0x2a6fb0, 0x1fa6a1, 0x6cc46a, 0xf0c93a, 0xf28a2e, 0xd9402b];
 

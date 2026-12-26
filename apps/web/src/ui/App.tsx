@@ -82,9 +82,11 @@ function hotkey(e: KeyboardEvent) {
     set((s) =>
       s.tool
         ? { tool: null }
-        : s.selection.length
-          ? { selection: [], part: null }
-          : { panel: null },
+        : s.part
+          ? { part: null }
+          : s.selection.length
+            ? { selection: [] }
+            : { panel: null },
     );
     return;
   }

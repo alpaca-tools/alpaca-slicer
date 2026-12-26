@@ -63,6 +63,83 @@ test('paints with the mouse and prints in both colours', async ({ page }) => {
   await expect(page.getByText(/filament changes/)).toBeVisible();
 });
 
+test('gives an object, and an area in it, settings of their own', async ({ page }) => {
+  await start(page);
+  await open(page, cube());
+  const plain = await run(page, 'slice');
+  await still(page);
+  await page.mouse.click(700, 380);
+  const bar = page.getByRole('toolbar', { name: 'Selected object' });
+  await bar.getByRole('button', { name: '…' }).click();
+  await page.getByText('Own settings for this object').click();
+  await page.getByLabel('Sparse infill density').fill('50');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('button', { name: 'Reset Sparse infill density' })).toBeVisible();
+  const dense = await run(page, 'slice');
+  expect(dense.filament_g).toBeGreaterThan(plain.filament_g * 1.3);
+
+  await page.getByRole('button', { name: 'Other settings' }).click();
+  const area = page.getByRole('toolbar', { name: 'Selected part' });
+  await expect(area.getByText('22 × 22 × 7.0 mm')).toBeVisible();
+  // Its top side up to where the cube ends: it stays there although the pointer goes on a little.
+  const grip = page.getByRole('button', { name: 'Top', exact: true });
+  await grip.waitFor();
+  const top = (await grip.boundingBox())!;
+  const [x, y] = [top.x + top.width / 2, top.y + top.height / 2];
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  const parts = async () => (await run(page, 'get_project')).plates[0].objects[0].parts;
+  let dy = 0;
+  await expect
+    .poll(
+      async () => {
+        await page.mouse.move(x, y - ++dy);
+        const { center_mm, size_mm } = (await parts())[1];
+        return center_mm[2] + size_mm[2] / 2;
+      },
+      { intervals: [10] },
+    )
+    .toBe(20);
+  await page.mouse.move(x, y - dy - 2);
+  await page.mouse.up();
+  expect((await parts())[1]).toMatchObject({ type: 'modifier', center_mm: [128, 128, 13.25] });
+
+  await area.getByRole('button', { name: 'Settings' }).click();
+  await page.getByLabel('Wall loops').fill('6');
+  await page.keyboard.press('Enter');
+  await expect(area.getByRole('button', { name: '1 own setting' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  const walls = await run(page, 'slice');
+  expect(walls.filament_g).toBeGreaterThan(dense.filament_g);
+
+  await area.getByRole('button', { name: 'Area' }).click();
+  await page.getByRole('radio', { name: /^Hole/ }).click();
+  await page.keyboard.press('Escape');
+  // A hole as wide as the cube leaves only what is under it.
+  await expect.poll(async () => (await run(page, 'slice')).height_mm).toBeLessThan(7);
+  await page.keyboard.press('Backspace');
+  await expect(bar).toBeVisible();
+  expect((await run(page, 'slice')).filament_g).toBeCloseTo(dense.filament_g, 1);
+});
+
+test('prints supports only where they are painted', async ({ page }) => {
+  await start(page);
+  await open(page, table());
+  await page.getByRole('button', { name: 'no supports' }).click();
+  await page.getByRole('radio', { name: /^Only where marked/ }).click();
+  await expect(page.getByRole('toolbar', { name: 'Paint' })).toBeVisible();
+  await expect(page.getByRole('radio', { name: 'No support' })).toBeVisible();
+  await page.getByRole('button', { name: 'Done' }).click();
+  await run(page, 'change_settings', { settings: { support_type: 'normal(manual)' } });
+  expect(await run(page, 'slice')).toMatchObject({ has_supports: false });
+  const left = { min: [100, 100, 9], max: [120, 160, 11] };
+  await run(page, 'paint_supports', { mark: 'support', facing: 'down', box: left });
+  const some = await run(page, 'slice');
+  expect(some.has_supports).toBe(true);
+  await run(page, 'change_settings', { settings: { support_type: 'normal(auto)' } });
+  expect((await run(page, 'slice')).filament_g).toBeGreaterThan(some.filament_g + 0.1);
+});
+
 test('goes on in another colour from a layer up, and pauses', async ({ page }) => {
   await start(page);
   await open(page, cube());

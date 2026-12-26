@@ -3,16 +3,21 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import { layFlat, movePrimeTower, placeObject, selectObjects } from '../commands/objects.ts';
+import { placePart } from '../commands/parts.ts';
 import { act } from '../commands/registry.ts';
 import { colorByOf, shownPreview } from '../engine/preview.ts';
+import { type Frame, frameOf, reframed } from '../project/frame.ts';
 import { type Bed, bedOf } from '../project/import.ts';
-import { itemBox, matrixOf } from '../project/meshes.ts';
+import { getMesh, itemBox, matrixOf } from '../project/meshes.ts';
+import { shapeOf } from '../project/shapes.ts';
 import { app, itemsOn, type State, set, settle, useApp } from '../project/store.ts';
-import type { Item, Quat, Vec3 } from '../project/types.ts';
+import type { Item, Part, Quat, Vec3 } from '../project/types.ts';
 import { configOf } from '../settings/edit.ts';
+import { num } from '../settings/values.ts';
 import { BedView } from './bed.ts';
 import { colorizer } from './colors.ts';
-import { addLights, bandsOf, colorOf, inksOf, type Look } from './model.ts';
+import { type Grip, Grips } from './grips.ts';
+import { addLights, BARE, bandsOf, colorOf, inksOf, type Look } from './model.ts';
 import { Painter } from './painter.ts';
 import { PartView } from './part.ts';
 import { ToolpathView } from './toolpath.ts';
@@ -35,6 +40,22 @@ interface Shown {
   parts: Map<string, PartView>;
   key: string;
 }
+
+const AXES: Frame['sides'] = [
+  [1, 0, 0],
+  [0, 1, 0],
+  [0, 0, 1],
+];
+
+const round = (v: number, step: number) => Number((Math.round(v / step) * step).toFixed(3));
+
+/** The nearest of some places, if it is close enough to be meant. */
+const pull = (value: number, places: number[], reach: number): number | null =>
+  places
+    .filter((p) => Math.abs(p - value) < reach)
+    .sort((a, b) => Math.abs(a - value) - Math.abs(b - value))[0] ?? null;
+
+const solids = (item: Item) => item.parts.filter((p) => p.type === 'part').length;
 
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 const night = matchMedia('(prefers-color-scheme: dark)');
@@ -69,6 +90,7 @@ export class Viewer {
   );
   private painter = new Painter(this);
   private stroking = false;
+  private grips: Grips;
   private ray = new THREE.Raycaster();
   private dirty = true;
   private frame = 0;
@@ -138,6 +160,12 @@ export class Viewer {
     });
     this.turn.addEventListener('objectChange', () => this.previewTurn());
     this.scene.add(this.turn.getHelper());
+    this.grips = new Grips(canvas, {
+      take: (grip, e) => this.takeGrip(grip, e),
+      drag: (e) => this.shapePart(e),
+      drop: () => this.leavePart(),
+      nudge: (grip, by) => this.nudge(grip, by),
+    });
 
     const on = <K extends keyof HTMLElementEventMap>(
       type: K,
@@ -152,7 +180,7 @@ export class Viewer {
     on('pointerup', (e) => this.up(e));
     on('pointercancel', () => this.cancelDrag());
     on('pointerleave', () => this.leave());
-    on('dblclick', () => app().tool !== 'paint' && this.lookAt());
+    on('dblclick', (e) => app().tool !== 'paint' && !this.enter(e) && this.lookAt());
     const resize = new ResizeObserver(() => this.resize());
     resize.observe(canvas);
     const dusk = () => {
@@ -180,6 +208,7 @@ export class Viewer {
     cancelAnimationFrame(this.frame);
     for (const f of this.stop) f();
     this.turn.dispose();
+    this.grips.dispose();
     this.controls.dispose();
     this.paths.dispose();
     this.tower.dispose();
@@ -206,6 +235,7 @@ export class Viewer {
     }
     this.last = now;
     this.renderer.render(this.scene, this.camera);
+    this.grips.place(this.camera, this.canvas.clientWidth, this.canvas.clientHeight);
   }
 
   setInset(bottom: number, side = this.side) {
@@ -243,6 +273,8 @@ export class Viewer {
       !before ||
       s.project !== before.project ||
       s.plate !== before.plate ||
+      s.selection !== before.selection ||
+      s.part !== before.part ||
       s.mode !== before.mode ||
       s.tool !== before.tool ||
       s.paint.layer !== before.paint.layer ||
@@ -254,6 +286,7 @@ export class Viewer {
     if (
       !before ||
       s.selection !== before.selection ||
+      s.part !== before.part ||
       s.project !== before.project ||
       s.mode !== before.mode ||
       s.tool !== before.tool
@@ -275,8 +308,12 @@ export class Viewer {
     const inks = inksOf(s.project, layer);
     const filaments = s.project.filaments.map((f) => f.color).join();
     const { schema, catalog } = s;
-    const bands =
-      schema && catalog ? bandsOf(s.project, s.plate, configOf(schema, catalog, s.project)) : '';
+    const config = schema && catalog ? configOf(schema, catalog, s.project) : {};
+    const bands = bandsOf(s.project, s.plate, config);
+    const least = layer === 'support' ? `~${num(config.support_threshold_angle) || 30}` : '';
+    const bare = layer === 'color' ? '' : BARE + least;
+    // Whoever paints, or looks for a side to lay flat, means the surface of the print.
+    const surface = s.tool === 'paint' || s.tool === 'face';
     const gone = new Set(this.shown.keys());
     for (const item of itemsOn(s.project, s.plate)) {
       gone.delete(item.id);
@@ -287,7 +324,8 @@ export class Viewer {
           : this.outside(item)
             ? 'outside'
             : '';
-      const key = `${look}|${layer}|${filaments}${bands}`;
+      const inside = s.selection.includes(item.id) ? (s.part ?? 'all') : '';
+      const key = `${look}|${layer}|${filaments}${bands}${bare}|${surface}|${inside}`;
       const old = this.shown.get(item.id);
       if (old && old.item === item && old.key === key) continue;
       const group = old?.group ?? new THREE.Group();
@@ -308,7 +346,11 @@ export class Viewer {
           group.add(view.object);
         }
         const coat = this.painter.coatOf(part, layer);
-        view.show(part, colorOf(s.project, item, part) + bands, look, coat, inks);
+        const solid = part.type === 'part';
+        const shine = inside && (part.id === inside ? 'chosen' : 'seen');
+        const own = solid ? look : look || shine;
+        view.show(part, bare || colorOf(s.project, item, part) + bands, own, coat, inks);
+        view.object.visible = solid || !surface;
       }
       for (const id of left) {
         parts.get(id)!.dispose();
@@ -362,30 +404,67 @@ export class Viewer {
     this.controls.touches.TWO = painting ? THREE.TOUCH.DOLLY_ROTATE : THREE.TOUCH.DOLLY_PAN;
     if (!painting) this.endStroke();
     this.brackets.visible = items.length > 0 && !painting;
-    if (items.length) this.drawBrackets(items);
+    const chosen = painting ? null : this.chosen(s);
+    const frame = chosen && frameOf(chosen.item, chosen.part);
+    if (chosen) this.showFrame(s.tool === 'rotate' ? null : frame, chosen.part);
+    else {
+      this.grips.show(null);
+      if (items.length) this.drawBrackets(items);
+    }
+    this.brackets.material.depthTest = !chosen;
     const one = items.length === 1 && s.tool === 'rotate' ? items[0] : null;
     if (one) {
-      this.pivot.position.fromArray(one.position);
-      this.pivot.quaternion.fromArray(one.rotation);
+      this.pivot.position.fromArray(frame?.center ?? one.position);
+      this.pivot.quaternion.fromArray(frame ? [0, 0, 0, 1] : one.rotation);
       this.turn.attach(this.pivot);
     } else this.turn.detach();
     this.spot.visible = false;
   }
 
+  /** The selected part of the one selected object. */
+  private chosen(s = app()): { item: Item; part: Part } | null {
+    if (s.mode !== 'prepare' || !s.part || s.selection.length !== 1) return null;
+    const item = s.project.items.find((i) => i.id === s.selection[0] && i.plate === s.plate);
+    const part = item?.parts.find((p) => p.id === s.part);
+    return item && part ? { item, part } : null;
+  }
+
+  /** Brackets around a part and something to grab it by; without a frame only the brackets go. */
+  private showFrame(frame: Frame | null, part: Part) {
+    this.brackets.visible = !!frame;
+    this.grips.show(frame, part.type !== 'part' || !!shapeOf(getMesh(part.mesh)));
+    if (frame) this.drawCorners([frame]);
+    this.invalidate();
+  }
+
   private drawBrackets(items: Item[], shift: Vec3 = [0, 0, 0]) {
+    this.drawCorners(
+      items.map((item) => {
+        const b = itemBox(item);
+        const min = b.min.map((v, i) => v - 1 + shift[i]);
+        const max = b.max.map((v, i) => v + 1 + shift[i]);
+        min[2] = Math.max(min[2], 0.05);
+        return {
+          center: min.map((v, i) => (v + max[i]) / 2) as Vec3,
+          size: min.map((v, i) => max[i] - v) as Vec3,
+          sides: AXES,
+        };
+      }),
+    );
+  }
+
+  private drawCorners(boxes: Array<Pick<Frame, 'center' | 'size' | 'sides'>>) {
     const points: number[] = [];
-    for (const item of items) {
-      const b = itemBox(item);
-      const min = b.min.map((v, i) => v - 1 + shift[i]);
-      const max = b.max.map((v, i) => v + 1 + shift[i]);
-      min[2] = Math.max(min[2], 0.05);
-      const arm = Math.min(10, ...min.map((v, i) => (max[i] - v) / 4));
+    for (const { center, size, sides } of boxes) {
+      const arm = Math.min(10, ...size.map((v) => v / 4));
+      const at = (along: number[]) =>
+        center.map((c, i) => c + along.reduce((sum, v, k) => sum + v * sides[k][i], 0));
       for (let corner = 0; corner < 8; corner++) {
-        const at = [0, 1, 2].map((i) => ((corner >> i) & 1 ? max[i] : min[i]));
-        for (let i = 0; i < 3; i++) {
-          const to = at.slice();
-          to[i] += (corner >> i) & 1 ? -arm : arm;
-          points.push(...at, ...to);
+        const along = size.map((v, k) => ((corner >> k) & 1 ? v : -v) / 2);
+        for (let k = 0; k < 3; k++) {
+          const to = along.slice();
+          to[k] += (corner >> k) & 1 ? -arm : arm;
+          points.push(...at(along), ...at(to));
         }
       }
     }
@@ -475,7 +554,28 @@ export class Viewer {
     by: THREE.Vector3;
     moved: boolean;
   } | null = null;
-  private press: { x: number; y: number; hit: string | null; add: boolean } | null = null;
+  private press: {
+    x: number;
+    y: number;
+    hit: string | null;
+    add: boolean;
+    /** The object was selected before. */
+    known: boolean;
+  } | null = null;
+
+  /** The selected part while it follows the pointer: all of it, or with a grip one of its sides. */
+  private shaping: {
+    item: Item;
+    part: Part;
+    frame: Frame;
+    grip: Grip | null;
+    from: THREE.Vector3;
+    /** Which way a grip goes, and where on that way it was taken. */
+    way: THREE.Vector3;
+    start: number;
+    to: { center: Vec3; size?: Vec3 } | null;
+    merge: string;
+  } | null = null;
 
   private aimRay(e: { clientX: number; clientY: number }) {
     const r = this.canvas.getBoundingClientRect();
@@ -493,11 +593,16 @@ export class Viewer {
   pixel = (distance: number) =>
     (2 * distance * Math.tan((this.camera.fov * Math.PI) / 360)) / (this.canvas.clientHeight || 1);
 
+  /** Everything under the pointer, the nearest first. */
+  private hits(e: { clientX: number; clientY: number }) {
+    if (!this.models.visible) return [];
+    this.aimRay(e);
+    return this.ray.intersectObject(this.models, true);
+  }
+
   /** The object under the pointer, with the point and the direction its surface faces there. */
   hit(e: { clientX: number; clientY: number }) {
-    if (!this.models.visible) return null;
-    this.aimRay(e);
-    const hit = this.ray.intersectObject(this.models, true)[0];
+    const hit = this.hits(e)[0];
     if (!hit?.face) return null;
     const normal = hit.face.normal
       .clone()
@@ -547,7 +652,9 @@ export class Viewer {
       y: e.clientY,
       hit: hit?.item ?? null,
       add: e.shiftKey || e.metaKey || e.ctrlKey,
+      known: !!hit && s.selection.includes(hit.item),
     };
+    if ((!s.tool || s.tool === 'move') && !this.press.add && this.takePart(e)) return;
     if (!hit || (s.tool && s.tool !== 'move' && s.tool !== 'rotate')) return;
     if (!s.selection.includes(hit.item) && !this.press.add)
       act(selectObjects({ objects: [hit.item] }));
@@ -604,9 +711,18 @@ export class Viewer {
       }
       this.invalidate();
     }
+    if (!e.buttons && !s.tool && s.part) {
+      this.canvas.style.cursor = this.overPart(e) ? 'move' : '';
+      return;
+    }
     const d = this.drag;
-    if (!d || !this.press) return;
-    if (!d.moved && Math.hypot(e.clientX - this.press.x, e.clientY - this.press.y) < 4) return;
+    if (!this.press || (!d && !this.shaping)) return;
+    const still = Math.hypot(e.clientX - this.press.x, e.clientY - this.press.y) < 4;
+    if (this.shaping) {
+      if (!still || this.shaping.to) this.shapePart(e);
+      return;
+    }
+    if (!d || (!d.moved && still)) return;
     d.moved = true;
     this.aimRay(e);
     const at = this.ray.ray.intersectPlane(d.plane, new THREE.Vector3());
@@ -658,6 +774,7 @@ export class Viewer {
     }
     this.drag = null;
     this.press = null;
+    if (this.shaping) return this.leavePart();
     if (drag) this.controls.enabled = true;
     if (drag?.moved) {
       const merge = `drag${e.timeStamp}`;
@@ -679,6 +796,7 @@ export class Viewer {
       if (s.selection.length || s.tool) set({ selection: [], part: null, tool: null });
       return;
     }
+    if (!press.add && !s.tool && s.selection.length === 1) this.choose(e, press.hit, press.known);
     if (press.add) {
       const on = s.selection.includes(press.hit);
       const next = on ? s.selection.filter((i) => i !== press.hit) : [...s.selection, press.hit];
@@ -686,8 +804,192 @@ export class Viewer {
     }
   }
 
+  /** A click on an object that is selected already goes on to the area that shines through there. */
+  private choose(e: PointerEvent, object: string, known: boolean) {
+    const s = app();
+    const item = s.project.items.find((i) => i.id === object);
+    const under = this.hits(e).flatMap((h) =>
+      h.object.parent?.userData.id === object
+        ? (item?.parts.filter((p) => p.id === h.object.userData.part) ?? [])
+        : [],
+    );
+    const [first] = under;
+    if (!item || !first) return;
+    const area = under.find((p) => p.type !== 'part');
+    // Whoever is among the parts of an object already goes from one to the next.
+    const next = first.type !== 'part' || !known ? first : (area ?? (s.part ? first : null));
+    const alone = next?.type === 'part' && (!s.part || solids(item) < 2);
+    set({ part: alone ? null : (next?.id ?? null) });
+  }
+
+  /** A double click on an object made of several parts selects the one that was hit. */
+  private enter(e: MouseEvent): boolean {
+    const s = app();
+    const hit = s.mode === 'prepare' && !s.tool ? this.hit(e) : null;
+    const item = s.project.items.find((i) => i.id === hit?.item);
+    if (!hit || !item || solids(item) < 2) return false;
+    set({ selection: [item.id], part: hit.part });
+    return true;
+  }
+
+  // ---- the selected part ----
+
+  private overPart(e: { clientX: number; clientY: number }): THREE.Vector3 | null {
+    const c = this.chosen();
+    const view = c && this.partView(c.item.id, c.part.id);
+    if (!view) return null;
+    this.aimRay(e);
+    return this.ray.intersectObject(view.object, false)[0]?.point ?? null;
+  }
+
+  /** Starts to move the selected part over the plate, also when something else is in front of it. */
+  private takePart(e: PointerEvent): boolean {
+    const at = this.overPart(e);
+    if (!at) return false;
+    this.shape(null, at, new THREE.Vector3(), 0, e);
+    this.canvas.setPointerCapture(e.pointerId);
+    return true;
+  }
+
+  private takeGrip(grip: Grip, e: PointerEvent) {
+    const c = this.chosen();
+    if (!c) return;
+    this.flight = null;
+    const { center, size, sides } = frameOf(c.item, c.part);
+    const side = new THREE.Vector3(...sides[grip.axis]).multiplyScalar(grip.end);
+    const from = new THREE.Vector3(...center).addScaledVector(side, size[grip.axis] / 2);
+    const way = grip.lift ? new THREE.Vector3(0, 0, 1) : side;
+    this.shape(grip, from, way, this.along(e, from, way) ?? 0, e);
+  }
+
+  private shape(
+    grip: Grip | null,
+    from: THREE.Vector3,
+    way: THREE.Vector3,
+    start: number,
+    e: PointerEvent,
+  ) {
+    const c = this.chosen()!;
+    const frame = frameOf(c.item, c.part);
+    this.controls.enabled = false;
+    this.shaping = { ...c, frame, grip, from, way, start, to: null, merge: `part${e.timeStamp}` };
+  }
+
+  /** How far along a line the pointer is: where the two come closest. */
+  private along(e: PointerEvent, from: THREE.Vector3, way: THREE.Vector3): number | null {
+    this.aimRay(e);
+    const { origin, direction } = this.ray.ray;
+    const b = way.dot(direction);
+    const apart = 1 - b * b;
+    if (apart < 0.002) return null;
+    const w = from.clone().sub(origin);
+    return (b * direction.dot(w) - way.dot(w)) / apart;
+  }
+
+  private shapePart(e: PointerEvent) {
+    const d = this.shaping;
+    if (!d) return;
+    const { center, size, sides } = d.frame;
+    const eye = this.camera.position.distanceTo(d.from);
+    const reach = e.shiftKey ? 0 : 7 * this.pixel(eye);
+    // The whole object, if this part isn't what decides how large it is.
+    const box = d.part.type === 'part' ? null : itemBox(d.item);
+    if (d.grip && !d.grip.lift) {
+      const { axis, end } = d.grip;
+      const t = this.along(e, d.from, d.way);
+      if (t === null) return;
+      const step = e.shiftKey || this.pixel(eye) < 0.05 ? 0.1 : 0.5;
+      const by = t - d.start;
+      const full = (n: number) => Math.max(0.2, n);
+      let next = full(round(size[axis] + by * (e.altKey ? 2 : 1), step));
+      const straight = Math.abs(sides[axis][axis]) > 0.9999;
+      if (straight && !e.altKey) {
+        const face = d.from.getComponent(axis) + by * end;
+        const at = pull(face, [...(box ? [box.min[axis], box.max[axis]] : []), 0], reach);
+        if (at !== null) next = full((at - center[axis]) * end + size[axis] / 2);
+      }
+      const shift = e.altKey ? 0 : ((next - size[axis]) / 2) * end;
+      d.to = {
+        size: size.map((v, i) => (i === axis ? next : v)) as Vec3,
+        center: center.map((v, i) => v + sides[axis][i] * shift) as Vec3,
+      };
+    } else {
+      let by: Vec3;
+      if (d.grip) {
+        const t = this.along(e, d.from, d.way);
+        if (t === null) return;
+        by = [0, 0, t - d.start];
+      } else {
+        this.aimRay(e);
+        const plane = new THREE.Plane(new THREE.Vector3(0, 0, 1), -d.from.z);
+        const at = this.ray.ray.intersectPlane(plane, new THREE.Vector3());
+        if (!at) return;
+        const far = Math.max(this.size.width, this.size.depth);
+        by = at.sub(d.from).setZ(0).clampLength(0, far).toArray() as Vec3;
+      }
+      d.to = {
+        center: center.map((c, i) => {
+          if (!by[i]) return c;
+          // Middle to middle, and side to side.
+          const half = sides.reduce((sum, way, k) => sum + Math.abs(way[i]) * size[k], 0) / 2;
+          const marks = box
+            ? [(box.min[i] + box.max[i]) / 2, box.min[i] + half, box.max[i] - half]
+            : [];
+          if (i === 2) marks.push(half);
+          return pull(c + by[i], marks, reach) ?? round(c + by[i], 0.1);
+        }) as Vec3,
+      };
+    }
+    const { item, part, to, merge } = d;
+    if (part.type !== 'part') {
+      act(placePart({ object: item.id, part: part.id, ...to, merge }));
+      return;
+    }
+    // Where a printed part ends up may lift the whole object, so that waits until it is let go.
+    const next = reframed(item, part, to);
+    this.partView(item.id, part.id)?.place(next);
+    this.showFrame(frameOf(item, next), next);
+  }
+
+  private leavePart() {
+    const d = this.shaping;
+    if (!d) return;
+    this.shaping = null;
+    this.press = null;
+    this.controls.enabled = true;
+    if (d.to && d.part.type === 'part')
+      act(placePart({ object: d.item.id, part: d.part.id, ...d.to }));
+    settle();
+  }
+
+  private nudge(grip: Grip, by: number) {
+    const c = this.chosen();
+    if (!c) return;
+    const { center, size, sides } = frameOf(c.item, c.part);
+    const { axis, end, lift } = grip;
+    const next = size.map((v, i) => (i === axis && !lift ? Math.max(0.2, v + by) : v)) as Vec3;
+    const shift = lift ? by : ((next[axis] - size[axis]) / 2) * end;
+    const way = lift ? AXES[2] : sides[axis];
+    act(
+      placePart({
+        object: c.item.id,
+        part: c.part.id,
+        center: center.map((v, i) => v + way[i] * shift) as Vec3,
+        ...(lift ? {} : { size: next }),
+        merge: `nudge${axis}${end}${lift}`,
+      }),
+    );
+  }
+
   private cancelDrag() {
     if (this.stroking) this.endStroke();
+    if (this.shaping) {
+      const { item, part } = this.shaping;
+      this.shaping = null;
+      this.controls.enabled = true;
+      this.partView(item.id, part.id)?.place(part);
+      this.syncSelection(app());
+    }
     if (this.towerDrag) {
       this.towerDrag = null;
       this.tower.move(0, 0);
@@ -710,6 +1012,12 @@ export class Viewer {
     const entry = this.shown.get(id);
     if (!entry) return;
     this.turn.rotationSnap = keys.shift ? null : THREE.MathUtils.degToRad(5);
+    const c = this.chosen();
+    if (c) {
+      const turn = this.pivot.quaternion.toArray() as Quat;
+      this.partView(id, c.part.id)?.place(reframed(c.item, c.part, { turn }));
+      return this.invalidate();
+    }
     this.place(entry.group, { ...entry.item, rotation: this.pivot.quaternion.toArray() as Quat });
     this.brackets.visible = false;
     this.invalidate();
@@ -718,7 +1026,10 @@ export class Viewer {
   private commitTurn() {
     const [id] = app().selection;
     if (!id) return;
-    act(placeObject({ id, rotation: this.pivot.quaternion.toArray() as Quat }));
+    const turn = this.pivot.quaternion.toArray() as Quat;
+    const c = this.chosen();
+    if (c) act(placePart({ object: id, part: c.part.id, turn }));
+    else act(placeObject({ id, rotation: turn }));
   }
 
   /** The view as a picture. */

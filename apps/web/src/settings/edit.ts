@@ -38,6 +38,10 @@ export const isEditable = (key: string, def: OptionDef | undefined): def is Opti
 export const kindOf = (def: OptionDef): Where['kind'] =>
   def.scope === 'filament' ? 'filament' : def.scope === 'machine' ? 'printer' : 'process';
 
+/** Whether an object, or one of its parts, may have a value of its own. */
+export const mayOwn = (def: OptionDef, part = false): boolean =>
+  def.scope === 'print' && (part ? def.level === 'part' : !!def.level);
+
 const PRESET_KIND: Record<string, PresetKind> = {
   process: 'process',
   printer: 'machine',
@@ -233,9 +237,33 @@ export function searchSettings(schema: Schema, query: string): string[] {
   return [...new Set([...rank(), ...found])];
 }
 
-export function relevant(schema: Schema, catalog: Catalog, project: Project, key: string): boolean {
-  return matters(key, configOf(schema, catalog, project));
+/** The settings that hold in one place: those of the print, with the object's and the part's own on top. */
+export function configAt(
+  schema: Schema,
+  catalog: Catalog,
+  project: Project,
+  where: Pick<Where, 'object' | 'part'> = {},
+): Config {
+  const config = configOf(schema, catalog, project);
+  const item = where.object && project.items.find((i) => i.id === where.object);
+  if (!item) return config;
+  const part = item.parts.find((p) => p.id === where.part);
+  return { ...config, ...item.settings, ...part?.settings };
 }
+
+/** Whether a setting changes anything there. */
+export const relevant = (
+  schema: Schema,
+  catalog: Catalog,
+  project: Project,
+  key: string,
+  where?: Where,
+): boolean =>
+  matters(
+    key,
+    configAt(schema, catalog, project, where),
+    project.items.some((i) => i.parts.some((p) => p.paint.fuzzy?.length)),
+  );
 
 /** Everything that differs from the presets, in the order of the settings pages. */
 export function changedSettings(project: Project): Array<{ key: string; where: Where }> {

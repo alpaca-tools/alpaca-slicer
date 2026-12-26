@@ -221,9 +221,11 @@ export const showLayers = command({
     from_layer: z.number().int().min(1).optional().describe('Hide everything below this layer'),
     color_by: z.enum(COLOR_BY).optional(),
     hide: z
-      .array(z.enum(FEATURES))
+      .array(z.enum([...FEATURES, 'Seam']))
       .optional()
-      .describe('Kinds of lines to hide; replaces the current list'),
+      .describe(
+        'Kinds of lines to hide; replaces the current list, which is ["Travel", "Seam"] at first. “Seam” stands for marks where outer walls start and end',
+      ),
   }),
   effect: 'none',
   menu: {

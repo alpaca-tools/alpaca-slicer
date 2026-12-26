@@ -1,5 +1,5 @@
-import type { Mesh, ProjectFile } from '@alpaca/formats';
-import { paintOn, splitBodies } from '@alpaca/formats';
+import type { ProjectFile } from '@alpaca/formats';
+import { boxOf, paintOn, splitBodies } from '@alpaca/formats';
 import { z } from 'zod';
 import { arrangeObjects, orientObject } from '../engine/client.ts';
 import { jobObject, plateConfig } from '../engine/job.ts';
@@ -11,11 +11,13 @@ import {
   getMesh,
   itemBox,
   newId,
+  partOnPlate,
   quatFromRows,
   quatMultiply,
   rotationBetween,
   sizeOf,
 } from '../project/meshes.ts';
+import { SHAPES, shapeMesh } from '../project/shapes.ts';
 import {
   app,
   changeItems,
@@ -26,7 +28,7 @@ import {
   set,
   step,
 } from '../project/store.ts';
-import type { Item, Plate, Project, Vec3 } from '../project/types.ts';
+import type { Item, Part, Plate, Project, Vec3 } from '../project/types.ts';
 import { command } from './registry.ts';
 import { describeItem, loaded, names, objectsInput, targets } from './shared.ts';
 
@@ -147,67 +149,7 @@ export const addModel = command({
   },
 });
 
-export const SHAPES = ['box', 'cylinder', 'sphere', 'cone'] as const;
-
-export function shapeMesh(shape: (typeof SHAPES)[number], [w, d, h]: Vec3): Mesh {
-  const positions: number[] = [];
-  const indices: number[] = [];
-  if (shape === 'box') {
-    for (const z of [-0.5, 0.5])
-      for (const [x, y] of [
-        [-0.5, -0.5],
-        [0.5, -0.5],
-        [0.5, 0.5],
-        [-0.5, 0.5],
-      ])
-        positions.push(x * w, y * d, z * h);
-    // biome-ignore format: one side per line
-    indices.push(
-      0, 2, 1, 0, 3, 2,
-      4, 5, 6, 4, 6, 7,
-      0, 1, 5, 0, 5, 4,
-      1, 2, 6, 1, 6, 5,
-      2, 3, 7, 2, 7, 6,
-      3, 0, 4, 3, 4, 7,
-    );
-  } else {
-    const n = Math.max(48, Math.min(180, Math.round(Math.max(w, d) * 2)));
-    const rings = shape === 'sphere' ? n >> 1 : 1;
-    // Rings from bottom to top between two poles; a cone's upper ring is its tip.
-    const profile: Array<[number, number]> =
-      shape === 'sphere'
-        ? Array.from({ length: rings - 1 }, (_, i) => {
-            const a = -Math.PI / 2 + (Math.PI * (i + 1)) / rings;
-            return [Math.cos(a) / 2, Math.sin(a) / 2];
-          })
-        : shape === 'cylinder'
-          ? [
-              [0.5, -0.5],
-              [0.5, 0.5],
-            ]
-          : [[0.5, -0.5]];
-    positions.push(0, 0, -h / 2);
-    for (const [r, z] of profile)
-      for (let i = 0; i < n; i++) {
-        const a = (i / n) * Math.PI * 2;
-        positions.push(Math.cos(a) * r * w, Math.sin(a) * r * d, z * h);
-      }
-    positions.push(0, 0, h / 2);
-    const top = positions.length / 3 - 1;
-    const ring = (k: number, i: number) => 1 + k * n + (i % n);
-    for (let i = 0; i < n; i++) {
-      indices.push(0, ring(0, i + 1), ring(0, i));
-      for (let k = 0; k + 1 < profile.length; k++) {
-        const [a, b, c, e] = [ring(k, i), ring(k, i + 1), ring(k + 1, i + 1), ring(k + 1, i)];
-        indices.push(a, b, c, a, c, e);
-      }
-      indices.push(ring(profile.length - 1, i), ring(profile.length - 1, i + 1), top);
-    }
-  }
-  return { positions: new Float32Array(positions), indices: new Uint32Array(indices) };
-}
-
-const sizeInput = z
+export const sizeInput = z
   .tuple([z.number().positive(), z.number().positive(), z.number().positive()])
   .describe('Width (X), depth (Y) and height (Z) in mm');
 
@@ -277,7 +219,7 @@ export const selectAll = command({
   menu: {
     label: 'Select all',
     keys: 'mod+a',
-    when: () => itemsOn(app().project, app().plate).length > 1,
+    when: () => itemsOn(app().project, app().plate).length > 0,
   },
   run() {
     set({ selection: itemsOn(app().project, app().plate).map((i) => i.id), part: null });
@@ -576,7 +518,11 @@ export const duplicateObjects = command({
   description: 'Makes copies of objects and puts them in free places on the plate.',
   input: z.object({ objects: objectsInput, copies: z.number().int().min(1).max(100).default(1) }),
   effect: 'modifies',
-  menu: { label: 'Duplicate', keys: 'mod+d', when: () => app().selection.length > 0 },
+  menu: {
+    label: 'Duplicate',
+    keys: 'mod+d',
+    when: () => app().selection.length > 0 && !app().part,
+  },
   run({ objects, copies }) {
     const s = app();
     const made = Array.from({ length: copies }).flatMap(() =>
@@ -599,7 +545,11 @@ export const deleteObjects = command({
   description: 'Removes objects from the project. Can be undone.',
   input: z.object({ objects: objectsInput }),
   effect: 'modifies',
-  menu: { label: 'Delete', keys: 'backspace', when: () => app().selection.length > 0 },
+  menu: {
+    label: 'Delete',
+    keys: 'backspace',
+    when: () => app().selection.length > 0 && !app().part,
+  },
   run({ objects }) {
     const gone = targets(objects);
     const ids = new Set(gone.map((i) => i.id));
@@ -614,7 +564,7 @@ export const splitObject = command({
   name: 'split_object',
   title: 'Split',
   description:
-    'Splits an object whose mesh consists of several separate bodies, either into objects of their own or into parts of the same object (to give them different filaments).',
+    'Splits an object whose mesh consists of several separate bodies, either into objects of their own or into parts of the same object (to give them different filaments). Objects take the areas along that they lie in.',
   input: z.object({ objects: objectsInput, into: z.enum(['objects', 'parts']).default('objects') }),
   effect: 'modifies',
   menu: { label: 'Split into objects', when: () => app().selection.length === 1 },
@@ -643,7 +593,11 @@ export const splitObject = command({
         ? [{ ...item, parts: pieces }]
         : pieces
             .filter((p) => p.type === 'part')
-            .map((p) => recentre({ ...item, id: newId(), name: p.name, parts: [p] }));
+            .map((p) => {
+              const areas = pieces.filter((q) => q.type !== 'part' && touch(item, p, q));
+              const parts = [p, ...areas.map((q) => ({ ...q, id: newId('t') }))];
+              return recentre({ ...item, id: newId(), name: p.name, parts });
+            });
     commit('Split', {
       ...project,
       items: project.items.flatMap((i) => (i.id === item.id ? result : [i])),
@@ -652,6 +606,12 @@ export const splitObject = command({
     return { objects: result.map(describeItem) };
   },
 });
+
+/** Whether the spaces that two parts take up on the plate overlap. */
+function touch(item: Item, ...parts: [Part, Part]): boolean {
+  const [a, b] = parts.map((p) => boxOf(getMesh(p.mesh), partOnPlate(item, p)));
+  return a.min.every((v, i) => v < b.max[i] && b.min[i] < a.max[i]);
+}
 
 /** Moves an object's origin to its middle without moving the object. */
 export function recentre(item: Item): Item {

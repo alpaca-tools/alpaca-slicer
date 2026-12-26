@@ -94,7 +94,9 @@ export interface OptionDef {
   multiline?: boolean;
   readonly?: boolean;
   nullable?: boolean;
-  scope: 'print' | 'filament' | 'machine' | 'object' | 'other';
+  scope: 'print' | 'filament' | 'machine' | 'other';
+  /** What may have a value of its own: each part, or only a whole object. Missing when nothing may. */
+  level?: 'part' | 'object';
   /** The table of extruder variants this list follows. */
   variant?: 'print' | 'printer' | 'filament';
   variantStride?: number;

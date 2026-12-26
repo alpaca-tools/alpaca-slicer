@@ -14,6 +14,7 @@ class Solid extends THREE.Mesh<THREE.BufferGeometry, THREE.Material> {
   meshId = '';
 
   override raycast(caster: THREE.Raycaster, hits: THREE.Intersection[]) {
+    if (!this.visible) return;
     local.copy(caster.ray).applyMatrix4(inverse.copy(this.matrixWorld).invert());
     const mesh = getMesh(this.meshId);
     const { origin: o, direction: d } = local;
@@ -47,10 +48,15 @@ export class PartView {
     this.object.userData.part = part.id;
   }
 
-  /** `inks` gives the colour for each state of the paint. */
-  show(part: Part, color: string, look: Look, coat: Coat, inks: (state: number) => string) {
+  /** Where the part is in its object. */
+  place(part: Part) {
     this.object.matrix.fromArray(part.matrix);
     this.object.matrixWorldNeedsUpdate = true;
+  }
+
+  /** `inks` gives the colour for each state of the paint. */
+  show(part: Part, color: string, look: Look, coat: Coat, inks: (state: number) => string) {
+    this.place(part);
     this.object.renderOrder = part.type === 'part' ? 0 : 1;
     this.object.material = materialFor(color, part.type, look);
     this.inks = inks;

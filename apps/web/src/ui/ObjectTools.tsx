@@ -14,15 +14,17 @@ import {
   splitObject,
 } from '../commands/objects.ts';
 import { clearPaint, startPainting } from '../commands/paint.ts';
+import { mergeObjects, startPart } from '../commands/parts.ts';
 import { act } from '../commands/registry.ts';
-import { assignFilament } from '../commands/settings.ts';
-import { filamentsIn, slotOf } from '../project/filaments.ts';
+import { filamentsIn } from '../project/filaments.ts';
 import { itemBox, sizeOf } from '../project/meshes.ts';
 import { set, useApp } from '../project/store.ts';
 import type { Item, Vec3 } from '../project/types.ts';
+import { HELPERS } from '../viewer/model.ts';
 import { NumberField, Pop } from './bits.tsx';
-import { Field } from './Field.tsx';
+import { OwnSettings, ownCount } from './OwnSettings.tsx';
 import { PaintBar } from './PaintBar.tsx';
+import { Filaments, PartBar, PartList } from './PartBar.tsx';
 
 const AXES = ['x', 'y', 'z'] as const;
 
@@ -133,49 +135,25 @@ function Colors({ item }: { item: Item }) {
   );
 }
 
-/** Which filament the object, or each of its parts, is printed with. */
-function Filaments({ item }: { item: Item }) {
-  const { filaments } = useApp((s) => s.project);
-  return (item.parts.length > 1 ? item.parts : [null]).map((part) => (
-    <div key={part?.id ?? 'all'} className="line">
-      {part && <span>{part.name}</span>}
-      <span className="swatches">
-        {filaments.map((f, i) => (
-          <button
-            key={i}
-            type="button"
-            className="swatch"
-            style={{ background: f.color }}
-            aria-label={`Filament ${i + 1}`}
-            aria-pressed={slotOf(item, part ?? item.parts[0]) === i}
-            onClick={() =>
-              act(assignFilament({ objects: [item.id], part: part?.id, filament: i + 1 }))
-            }
-          />
-        ))}
-      </span>
-    </div>
-  ));
-}
+const PAINTS = [
+  ['support', 'Supports'],
+  ['seam', 'Seam'],
+  ['fuzzy', 'Roughness'],
+] as const;
 
-const PER_OBJECT = [
-  'layer_height',
-  'wall_loops',
-  'sparse_infill_density',
-  'sparse_infill_pattern',
-  'enable_support',
-  'brim_type',
-  'top_shell_layers',
-  'bottom_shell_layers',
-  'ironing_type',
-  'fuzzy_skin',
-];
+const AREAS = [
+  ['modifier', 'Other settings'],
+  ['negative', 'Hole'],
+  ['support_enforcer', 'Supports'],
+  ['support_blocker', 'No supports'],
+] as const;
 
 export function ObjectTools() {
   const selection = useApp((s) => s.selection);
   const project = useApp((s) => s.project);
   const mode = useApp((s) => s.mode);
   const tool = useApp((s) => s.tool);
+  const chosen = useApp((s) => s.part);
   const items = project.items.filter((i) => selection.includes(i.id));
   if (mode !== 'prepare' || !items.length) return null;
   if (tool === 'face')
@@ -189,6 +167,8 @@ export function ObjectTools() {
     );
   const one = items.length === 1 ? items[0] : null;
   if (one && tool === 'paint') return <PaintBar item={one} />;
+  const part = one?.parts.find((p) => p.id === chosen);
+  if (one && part) return <PartBar item={one} part={part} />;
   const { filaments, plates } = project;
   const size = one && sizeOf(itemBox(one)).map((v) => v.toFixed(v < 10 ? 1 : 0));
   return (
@@ -201,7 +181,7 @@ export function ObjectTools() {
         >
           {() => (
             <>
-              <h3>{one.name}</h3>
+              <h2>{one.name}</h2>
               <Size item={one} />
             </>
           )}
@@ -220,7 +200,7 @@ export function ObjectTools() {
             <>
               {filaments.length > 1 && <Filaments item={one} />}
               <div className="options">
-                <button type="button" onClick={() => act(startPainting({}).then(close))}>
+                <button type="button" onClick={() => act(startPainting.color({}).then(close))}>
                   <span>
                     {filaments.length > 1 ? 'Paint with a brush' : 'Paint a second colour'}
                   </span>
@@ -247,7 +227,49 @@ export function ObjectTools() {
       <Pop side="bottom" label="…" title="More" wide>
         {(close) => (
           <>
+            {one && (
+              <>
+                <h3>Paint</h3>
+                <div className="grid3">
+                  {PAINTS.map(([layer, label]) => (
+                    <button
+                      key={layer}
+                      type="button"
+                      className="soft"
+                      onClick={() => act(startPainting[layer]({}).then(close))}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <h3>Only in one area</h3>
+                <div className="grid2">
+                  {AREAS.map(([type, label]) => (
+                    <button
+                      key={type}
+                      type="button"
+                      className="soft"
+                      onClick={() => act(startPart[type]({}).then(close))}
+                    >
+                      <i className="dab" style={{ background: HELPERS[type] }} />
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                {one.parts.length > 1 && (
+                  <>
+                    <h3>Parts</h3>
+                    <PartList item={one} close={close} />
+                  </>
+                )}
+              </>
+            )}
             <div className="options">
+              {!one && (
+                <button type="button" onClick={() => act(mergeObjects({}).then(close))}>
+                  <span>Merge into one object</span>
+                </button>
+              )}
               {one && (
                 <>
                   <button
@@ -291,11 +313,9 @@ export function ObjectTools() {
               </button>
             </div>
             {one && (
-              <details open={Object.keys(one.settings).some((k) => k !== 'extruder')}>
+              <details open={ownCount(one.settings) > 0}>
                 <summary>Own settings for this object</summary>
-                {PER_OBJECT.map((k) => (
-                  <Field key={k} k={k} where={{ kind: 'object', object: one.id }} />
-                ))}
+                <OwnSettings item={one} />
               </details>
             )}
           </>

@@ -39,6 +39,9 @@ works offline.
 - Paints models in several colours, or goes on in another one from a layer up. The time and the filament that
   the changes cost are there before you print.
 - Pauses at a layer, for magnets or nuts.
+- Paints where supports go, where the seam runs and which walls get a rough surface.
+- Gives an object, or just one area of it, settings of its own. The same areas cut holes, and ask for supports
+  or keep them away.
 - Shows every layer by line type, speed, layer time, filament, height or width.
 - Saves `.gcode.3mf` for the printer, plain G-code, or the project as 3MF.
 

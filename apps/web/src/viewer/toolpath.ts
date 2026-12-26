@@ -3,10 +3,10 @@
  * camera, which the vertex shader builds from the move's start, end, width and height. Moves inside the
  * print are only drawn for the layers just below the cut: deeper ones are hidden anyway.
  */
-import { FEATURES, type FeatureName, TRAVEL } from '@alpaca/formats';
+import { FEATURES, type FeatureName, seamsOf, TRAVEL } from '@alpaca/formats';
 import * as THREE from 'three';
 import type { PathPiece, Preview } from '../engine/preview.ts';
-import type { Colorizer } from './colors.ts';
+import { against, type Colorizer } from './colors.ts';
 
 const INSIDE = new Set<FeatureName>([
   'Inner wall',
@@ -19,6 +19,8 @@ const INSIDE = new Set<FeatureName>([
 const DEPTH = 40;
 const STRIDE = 8;
 const TRAVEL_WIDTH = 0.1;
+/** Seams are drawn as small blocks that stand out from the wall. */
+const SEAM_WIDTH = 0.8;
 
 interface Group {
   /** x y z of start and end, width, height */
@@ -29,6 +31,8 @@ interface Group {
   /** First line of each layer, plus the end. */
   starts: Uint32Array;
   inside: boolean;
+  /** Marks for seams, which stand out from the wall that they are on. */
+  seams: boolean;
   buffer: THREE.InstancedInterleavedBuffer;
   colorBuffer: THREE.InstancedInterleavedBuffer;
   mesh: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.ShaderMaterial>;
@@ -149,6 +153,7 @@ export class ToolpathView {
       const groups = [1, 2, 3].flatMap((k) =>
         kinds.includes(k) ? this.build(piece, kinds, k) : [],
       );
+      if (!hide.has('Seam')) groups.push(...this.marks(piece));
       return { piece, groups, painted: '' };
     });
     for (const v of gone.values()) this.drop(v);
@@ -185,6 +190,40 @@ export class ToolpathView {
       }
     }
     starts[layers] = k;
+    return [this.group(data, moves, starts, kind === 2)];
+  }
+
+  /** A mark for every seam. */
+  private marks({ path }: PathPiece): Group[] {
+    const seams = seamsOf(path);
+    if (!seams.length) return [];
+    const { positions: p, layerStart } = path;
+    const data = new Float32Array(seams.length * STRIDE);
+    seams.forEach((move, k) => {
+      const a = move * 3 - 3;
+      const height = path.height[move] * 1.2;
+      const z = p[a + 2] + path.height[move] * 0.1;
+      // As long as it is wide: at both ends the shader adds 0.22 of the width.
+      const half = SEAM_WIDTH * 0.28;
+      data.set(
+        [p[a] - half, p[a + 1], z, p[a] + half, p[a + 1], z, SEAM_WIDTH, height],
+        k * STRIDE,
+      );
+    });
+    const moves = new Uint32Array(seams);
+    const starts = new Uint32Array(layerStart.length);
+    for (let l = 0; l < layerStart.length; l++)
+      starts[l] = lowerBound(moves, layerStart[l], 0, moves.length);
+    return [this.group(data, moves, starts, false, true)];
+  }
+
+  private group(
+    data: Float32Array,
+    moves: Uint32Array,
+    starts: Uint32Array,
+    inside: boolean,
+    seams = false,
+  ): Group {
     const geometry = new THREE.InstancedBufferGeometry();
     geometry.setIndex(INDEX);
     geometry.setAttribute('corner', new THREE.BufferAttribute(CORNERS, 3));
@@ -192,21 +231,20 @@ export class ToolpathView {
     const mesh = new THREE.Mesh(geometry, this.material);
     mesh.frustumCulled = false;
     this.object.add(mesh);
-    const colors = new Uint8Array(n * 4);
-    return [
-      {
-        data,
-        colors,
-        moves,
-        starts,
-        inside: kind === 2,
-        buffer: new THREE.InstancedInterleavedBuffer(data, STRIDE, 1),
-        colorBuffer: new THREE.InstancedInterleavedBuffer(colors, 4, 1),
-        mesh,
-        first: -1,
-        count: 0,
-      },
-    ];
+    const colors = new Uint8Array(moves.length * 4);
+    return {
+      data,
+      colors,
+      moves,
+      starts,
+      inside,
+      seams,
+      buffer: new THREE.InstancedInterleavedBuffer(data, STRIDE, 1),
+      colorBuffer: new THREE.InstancedInterleavedBuffer(colors, 4, 1),
+      mesh,
+      first: -1,
+      count: 0,
+    };
   }
 
   setColors(colors: Colorizer) {
@@ -214,9 +252,10 @@ export class ToolpathView {
       if (v.painted === colors.key) continue;
       v.painted = colors.key;
       const { path } = v.piece;
-      for (const { colors: rgb, moves, colorBuffer } of v.groups) {
+      for (const { colors: rgb, moves, colorBuffer, seams } of v.groups) {
         for (let k = 0; k < moves.length; k++) {
-          const c = colors.of(path, moves[k]);
+          const own = colors.of(path, moves[k]);
+          const c = seams ? against(own) : own;
           rgb[k * 4] = c >> 16;
           rgb[k * 4 + 1] = (c >> 8) & 255;
           rgb[k * 4 + 2] = c & 255;

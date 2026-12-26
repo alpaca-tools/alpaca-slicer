@@ -246,15 +246,14 @@ function choose(
   changed: Set<string>,
 ): Choice {
   const own = catalog.values(kind, preset);
-  const scopes =
-    kind === 'machine' ? ['machine'] : kind === 'filament' ? ['filament'] : ['print', 'object'];
+  const scope = kind === 'process' ? 'print' : kind;
   const base: Config = {};
   const changes: Config = {};
   // Bambu Studio's command line leaves the list of changes empty, so there every difference counts.
   const guess = kind === 'process' && changed.size === 0;
   for (const [key, raw] of Object.entries(file)) {
     const def = schema.options[key];
-    if (!def || !scopes.includes(def.scope) || FROM_CATALOG.test(key) || own[key] === undefined)
+    if (!def || def.scope !== scope || FROM_CATALOG.test(key) || own[key] === undefined)
       if (!def || !changed.has(key)) continue;
     const value = shape(def, raw);
     if (Array.isArray(value) && (!value.length || value.includes('nil'))) continue;

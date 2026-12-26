@@ -1,9 +1,11 @@
 import { z } from 'zod';
 import type { Schema } from '../engine/types.ts';
 import { filamentsIn } from '../project/filaments.ts';
-import { itemBox, sizeOf } from '../project/meshes.ts';
+import { frameOf } from '../project/frame.ts';
+import { getMesh, itemBox, sizeOf } from '../project/meshes.ts';
+import { shapeOf } from '../project/shapes.ts';
 import { app, itemsOn, type State } from '../project/store.ts';
-import type { Item } from '../project/types.ts';
+import type { Item, Part } from '../project/types.ts';
 import type { Catalog } from '../settings/catalog.ts';
 
 export const objectsInput = z
@@ -38,6 +40,16 @@ export function findItem(ref: string): Item {
   );
 }
 
+/** A part of an object, by its id or name. */
+export function findPart(item: Item, ref: string): Part {
+  const plain = ref.trim().toLowerCase();
+  const found =
+    item.parts.find((p) => p.id === ref) ?? item.parts.find((p) => p.name.toLowerCase() === plain);
+  if (found) return found;
+  const parts = item.parts.map((p) => `“${p.name}” (${p.id})`).join(', ');
+  throw new Error(`“${item.name}” has no part “${ref}”. Its parts: ${parts}.`);
+}
+
 /** The objects a command is about. */
 export function targets(refs: string[] | undefined): Item[] {
   const s = app();
@@ -54,8 +66,25 @@ export function targets(refs: string[] | undefined): Item[] {
 
 export const round = (v: number, digits = 2) => Number(v.toFixed(digits));
 
+export function describePart(item: Item, part: Part) {
+  const { center, size } = frameOf(item, part);
+  const shape = part.type === 'part' ? null : shapeOf(getMesh(part.mesh));
+  const { extruder, ...settings } = part.settings;
+  return {
+    id: part.id,
+    name: part.name,
+    type: part.type,
+    ...(shape ? { shape } : {}),
+    size_mm: size.map((v) => round(v)),
+    center_mm: center.map((v) => round(v)),
+    ...(Number(extruder) ? { filament: Number(extruder) } : {}),
+    ...(Object.keys(settings).length ? { settings } : {}),
+  };
+}
+
 export function describeItem(item: Item) {
   const box = itemBox(item);
+  const { extruder: _, ...settings } = item.settings;
   return {
     id: item.id,
     name: item.name,
@@ -66,16 +95,9 @@ export function describeItem(item: Item) {
     printable: item.printable,
     ...(app().project.filaments.length > 1 ? { filaments: filamentsIn([item]) } : {}),
     ...(item.parts.length > 1 || item.parts[0].type !== 'part'
-      ? {
-          parts: item.parts.map((p) => ({
-            id: p.id,
-            name: p.name,
-            type: p.type,
-            ...(Object.keys(p.settings).length ? { settings: p.settings } : {}),
-          })),
-        }
+      ? { parts: item.parts.map((p) => describePart(item, p)) }
       : {}),
-    ...(Object.keys(item.settings).length ? { settings: item.settings } : {}),
+    ...(Object.keys(settings).length ? { settings } : {}),
   };
 }
 

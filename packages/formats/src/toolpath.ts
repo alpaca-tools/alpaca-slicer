@@ -46,6 +46,33 @@ export interface Toolpath {
   layerSeconds: Float32Array;
 }
 
+const OUTER = feature('Outer wall');
+const OVERHANG = feature('Overhang wall');
+/** The ends of a loop are this close to each other, in mm; a wall that ends elsewhere has no seam. */
+const CLOSED = 1.5;
+
+/** The first move of every closed outer wall: its seam is where that move starts. */
+export function seamsOf({ count, positions: p, feature: f }: Toolpath): number[] {
+  const found: number[] = [];
+  let first = -1;
+  let outer = false;
+  for (let i = 1; i <= count; i++) {
+    if (i < count && (f[i] === OUTER || f[i] === OVERHANG)) {
+      if (first < 0) first = i;
+      outer ||= f[i] === OUTER;
+      continue;
+    }
+    if (first >= 0) {
+      const a = first * 3 - 3;
+      const b = i * 3 - 3;
+      if (outer && Math.hypot(p[a] - p[b], p[a + 1] - p[b + 1]) < CLOSED) found.push(first);
+      first = -1;
+      outer = false;
+    }
+  }
+  return found;
+}
+
 export class ToolpathBuilder {
   private capacity: number;
   private positions: Float32Array;

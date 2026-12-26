@@ -34,6 +34,32 @@ export function determinant(m: Mat4): number {
   );
 }
 
+/** Undoes a placement: a turn, a size, a skew and a shift. */
+export function invert(m: Mat4): Mat4 {
+  const d = determinant(m);
+  if (!d) throw new Error('A flat placement can’t be undone.');
+  const [a, b, c, , e, f, g, , h, i, j, , x, y, z] = m;
+  const r = [
+    (f * j - i * g) / d,
+    (i * c - b * j) / d,
+    (b * g - f * c) / d,
+    (h * g - e * j) / d,
+    (a * j - h * c) / d,
+    (e * c - a * g) / d,
+    (e * i - h * f) / d,
+    (h * b - a * i) / d,
+    (a * f - e * b) / d,
+  ];
+  const shift = (k: number) => -(r[k] * x + r[3 + k] * y + r[6 + k] * z);
+  // biome-ignore format: one column per line
+  return [
+    r[0], r[1], r[2], 0,
+    r[3], r[4], r[5], 0,
+    r[6], r[7], r[8], 0,
+    shift(0), shift(1), shift(2), 1,
+  ];
+}
+
 export function emptyBox(): Box {
   return { min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] };
 }

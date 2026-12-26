@@ -8,6 +8,7 @@ import {
   parseObj,
   parseStl,
   readThreeMf,
+  seamsOf,
   splitBodies,
   volumeOf,
   weld,
@@ -175,6 +176,32 @@ describe('G-code', () => {
       expect(Math.hypot(t.positions[i * 3], t.positions[i * 3 + 1])).toBeCloseTo(10, 4);
     // Counter-clockwise from +x goes through +y.
     expect(t.positions[((t.count >> 1) + 1) * 3 + 1]).toBeGreaterThan(9);
+  });
+
+  it('finds the seam of each closed outer wall', () => {
+    const square = (x: number) =>
+      `G1 X${x} Y0 F6000\nG1 X${x + 10} Y0 E1\nG1 X${x + 10} Y10 E1\nG1 X${x} Y10 E1\nG1 X${x} Y0.3 E1\n`;
+    const t = parse(
+      [
+        ';LAYER_CHANGE\n;Z:0.2\nM83',
+        ';TYPE:Inner wall',
+        square(0),
+        ';TYPE:Outer wall',
+        square(20),
+        // One that hangs over for a while is still one wall.
+        'G1 X40 Y0 F6000\nG1 X50 Y0 E1\n;TYPE:Overhang wall\nG1 X50 Y10 E1\n;TYPE:Outer wall\nG1 X40 Y10 E1\nG1 X40 Y0 E1',
+        // And one that ends elsewhere has none.
+        'G1 X60 Y0 F6000\nG1 X70 Y0 E1\nG1 X70 Y10 E1',
+        ';LAYER_CHANGE\n;Z:0.4\n;TYPE:Outer wall\n',
+        square(80),
+      ].join('\n'),
+    );
+    const at = seamsOf(t).map((i) => [...t.positions.subarray(i * 3 - 3, i * 3 - 1)]);
+    expect(at).toEqual([
+      [20, 0],
+      [40, 0],
+      [80, 0],
+    ]);
   });
 
   it('understands absolute extrusion', () => {

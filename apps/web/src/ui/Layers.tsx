@@ -10,7 +10,7 @@ import { duration, listed, summarize } from '../engine/result.ts';
 import { eventsOn, filamentAt, heeded, inTurn, obstacle } from '../project/events.ts';
 import { filamentsIn } from '../project/filaments.ts';
 import { type ColorBy, itemsOn, set, useApp } from '../project/store.ts';
-import { FEATURE_COLORS, hex, ramp, scaleOf } from '../viewer/colors.ts';
+import { FEATURE_COLORS, hex, ramp, SEAM_COLOR, scaleOf } from '../viewer/colors.ts';
 import { Options, Pop } from './bits.tsx';
 import { shortFilament, useSetup } from './use.ts';
 
@@ -80,6 +80,17 @@ function Legend({ preview }: { preview: Preview }) {
             </li>
           ) : null,
         )}
+        <li>
+          <button
+            type="button"
+            aria-pressed={!hidden.includes('Seam')}
+            title="Where outer walls start and end"
+            onClick={() => toggle('Seam')}
+          >
+            <i className="dot" style={{ background: hex(SEAM_COLOR) }} />
+            Seam
+          </button>
+        </li>
       </ul>
     );
   } else if (by === 'filament') {

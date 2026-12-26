@@ -1,0 +1,361 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { boxOf, IDENTITY, invert, multiply } from '@alpaca/formats';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { splitObject } from '../src/commands/objects.ts';
+import {
+  addPart,
+  changePart,
+  copyPart,
+  deletePart,
+  mergeObjects,
+  placePart,
+} from '../src/commands/parts.ts';
+import { changeSettings, findSettings, resetSettings } from '../src/commands/settings.ts';
+import { describeItem } from '../src/commands/shared.ts';
+import type { Schema } from '../src/engine/types.ts';
+import { frameOf } from '../src/project/frame.ts';
+import {
+  addMesh,
+  axisAngle,
+  getMesh,
+  itemBox,
+  matrixOf,
+  partOnPlate,
+} from '../src/project/meshes.ts';
+import { SHAPES, shapeMesh, shapeOf } from '../src/project/shapes.ts';
+import { app, emptyProject, set, step } from '../src/project/store.ts';
+import type { Item, Part, Vec3 } from '../src/project/types.ts';
+import { Catalog } from '../src/settings/catalog.ts';
+
+const pub = join(import.meta.dirname, '../public');
+const read = (path: string) => JSON.parse(readFileSync(join(pub, path), 'utf8'));
+
+const body = addMesh(shapeMesh('box', [30, 20, 12]));
+const part = (id: string, more: Partial<Part> = {}): Part => ({
+  id,
+  name: id,
+  type: 'part',
+  mesh: body,
+  matrix: IDENTITY,
+  settings: {},
+  paint: {},
+  ...more,
+});
+/** 30 × 20 × 12 mm around x = 100, y = 100, on the plate. */
+const item = (id: string, more: Partial<Item> = {}): Item => ({
+  id,
+  name: id,
+  plate: 'p1',
+  parts: [part(`${id}1`)],
+  position: [100, 100, 6],
+  rotation: [0, 0, 0, 1],
+  scale: [1, 1, 1],
+  settings: {},
+  printable: true,
+  ...more,
+});
+const near = (a: ArrayLike<number>, b: number[]) => {
+  expect(a).toHaveLength(b.length);
+  b.forEach((v, i) => {
+    expect(a[i]).toBeCloseTo(v, 4);
+  });
+};
+
+describe('placements', () => {
+  it('can be undone', () => {
+    const m = matrixOf([3, -4, 5], axisAngle([1, 2, 3], 40), [2, -1.5, 0.5]);
+    near(multiply(m, invert(m)), IDENTITY);
+    near(multiply(invert(m), m), IDENTITY);
+    expect(() => invert(matrixOf([0, 0, 0], [0, 0, 0, 1], [1, 0, 1]))).toThrow('flat');
+  });
+
+  it.each(SHAPES)('recognises a %s', (shape) => {
+    expect(shapeOf(shapeMesh(shape, [10, 20, 30]))).toBe(shape);
+    expect(shapeOf(shapeMesh(shape, [70, 70, 3]))).toBe(shape);
+  });
+
+  it('takes nothing else for a simple body', () => {
+    const { positions, indices } = shapeMesh('box', [10, 10, 10]);
+    expect(shapeOf({ positions: positions.with(0, -3), indices })).toBeNull();
+    const cup = shapeMesh('cylinder', [10, 10, 10]);
+    expect(shapeOf({ ...cup, indices: cup.indices.slice(3) })).toBeNull();
+  });
+});
+
+/** Written by `npm run engine`. */
+describe.skipIf(!existsSync(join(pub, 'engine/schema.json')))('parts', () => {
+  const schema: Schema = read('engine/schema.json');
+  const catalog = new Catalog(read('presets/bambu.json'), schema);
+  const start = (...items: Item[]) =>
+    set({
+      schema,
+      catalog,
+      selection: [],
+      part: null,
+      plate: 'p1',
+      past: [],
+      future: [],
+      project: {
+        ...emptyProject(),
+        items,
+        printer: { preset: 'Bambu Lab A1 0.4 nozzle', changes: {} },
+        process: { preset: '0.20mm Standard @BBL A1', changes: {} },
+        filaments: ['#FFFFFF', '#FF0000'].map((color) => ({
+          preset: 'Bambu PLA Basic @BBL A1',
+          changes: {},
+          color,
+        })),
+      },
+    });
+  const now = (i = 0) => app().project.items[i];
+  const last = () => now().parts.at(-1)!;
+  /** The space a part takes up on the plate. */
+  const space = (p: Part) => boxOf(getMesh(p.mesh), partOnPlate(now(), p));
+  beforeEach(() => start(item('body')));
+
+  it('puts an area where it is told to, in one step', async () => {
+    const r = await addPart({
+      type: 'modifier',
+      size_mm: [10, 8, 6],
+      center_mm: [95, 104, 3],
+      settings: { sparse_infill_density: 80, wall_loops: 4 },
+      filament: 2,
+    });
+    expect(r).toEqual({
+      object: 'body',
+      part: {
+        id: last().id,
+        name: 'Area',
+        type: 'modifier',
+        shape: 'box',
+        size_mm: [10, 8, 6],
+        center_mm: [95, 104, 3],
+        filament: 2,
+        settings: { sparse_infill_density: '80%', wall_loops: '4' },
+      },
+    });
+    near(space(last()).min, [90, 100, 0]);
+    near(space(last()).max, [100, 108, 6]);
+    expect(app()).toMatchObject({ selection: ['body'], part: last().id });
+    // The object stays where it is, whatever sticks out of it.
+    near(itemBox(now()).min, [85, 90, 0]);
+    expect(step(true)).toBe('Add area');
+    expect(now().parts).toHaveLength(1);
+  });
+
+  it('has useful defaults for each kind', async () => {
+    const add = async (type: 'modifier' | 'negative' | 'support_blocker' | 'support_enforcer') =>
+      (await addPart({ type })).part;
+    expect(await add('modifier')).toMatchObject({ size_mm: [32, 22, 4], center_mm: [100, 100, 6] });
+    expect(await add('negative')).toMatchObject({ name: 'Hole', shape: 'cylinder' });
+    expect(await add('support_blocker')).toMatchObject({
+      name: 'No supports',
+      size_mm: [15, 10, 6],
+    });
+    expect(await add('support_enforcer')).toMatchObject({ name: 'Supports' });
+    expect(await add('modifier')).toMatchObject({ name: 'Area 2' });
+  });
+
+  it('works the same on an object that is turned, mirrored and stretched', async () => {
+    start(
+      item('body', {
+        rotation: axisAngle([1, 0, 0], 90),
+        scale: [-2, 1, 1.5],
+        position: [100, 100, 10],
+      }),
+    );
+    const { part: made } = await addPart({
+      type: 'negative',
+      shape: 'box',
+      size_mm: [10, 8, 6],
+      center_mm: [95, 104, 3],
+    });
+    expect(made).toMatchObject({ size_mm: [10, 8, 6], center_mm: [95, 104, 3] });
+    near(space(last()).min, [90, 100, 0]);
+    await changePart({ part: 'Hole', by_mm: [1, 2, 3], size_mm: [10, 8, 12] });
+    near(space(last()).min, [91, 102, 0]);
+    near(space(last()).max, [101, 110, 12]);
+  });
+
+  it('turns, resizes and reshapes a part around its middle', async () => {
+    await addPart({ type: 'modifier', size_mm: [10, 8, 6], center_mm: [95, 104, 5] });
+    await changePart({ part: 'Area', rotate: { axis: 'z', degrees: 90 } });
+    near(space(last()).min, [91, 99, 2]);
+    // Sizes go by the axes of the bed, whichever side of the part that is now.
+    near(frameOf(now(), last()).size, [8, 10, 6]);
+    const r = await changePart({ part: 'Area', size_mm: [20, 10, 6], shape: 'cylinder' });
+    expect(r.part).toMatchObject({ shape: 'cylinder', size_mm: [20, 10, 6] });
+    near(frameOf(now(), last()).center, [95, 104, 5]);
+    const angled = await changePart({ part: 'Area', rotate: { axis: 'z', degrees: 30 } });
+    expect(angled.part.size_mm).toEqual([20, 10, 6]);
+  });
+
+  it('makes a part another kind, but keeps something to print', async () => {
+    await addPart({ type: 'modifier', settings: { wall_loops: 4 } });
+    const { part: hole } = await changePart({ part: 'Area', type: 'negative' });
+    expect(hole).toMatchObject({ name: 'Hole', type: 'negative' });
+    expect(hole).not.toHaveProperty('settings');
+    await expect(changePart({ part: 'body1', type: 'negative' })).rejects.toThrow('at least one');
+    await expect(deletePart({ part: 'body1' })).rejects.toThrow('at least one');
+    expect(await deletePart({ part: 'hole' })).toEqual({ object: 'body', deleted: 'Hole' });
+    expect(app().part).toBeNull();
+    await expect(deletePart({ part: 'Hole' })).rejects.toThrow('has no part “Hole”');
+  });
+
+  it('keeps the object on the bed and its origin in the middle when it grows', async () => {
+    await addPart({ type: 'part', size_mm: [10, 10, 10], center_mm: [120, 100, 0] });
+    near(itemBox(now()).min, [85, 90, 0]);
+    near(itemBox(now()).max, [125, 110, 17]);
+    near(now().position, [105, 100, 8.5]);
+  });
+
+  it('counts the steps of a drag as one', async () => {
+    await addPart({ type: 'modifier', size_mm: [10, 10, 10], center_mm: [100, 100, 5] });
+    const id = last().id;
+    for (const x of [101, 104, 109])
+      await placePart({ object: 'body', part: id, center: [x, 100, 5], merge: 'drag 1' });
+    near(frameOf(now(), last()).center, [109, 100, 5]);
+    expect(step(true)).toBe('Move part');
+    near(frameOf(now(), last()).center, [100, 100, 5]);
+  });
+
+  it('switches supports on where they are wanted, and says when they are off', async () => {
+    const off = await addPart({ type: 'support_blocker' });
+    expect(off.note).toContain('Supports are off');
+    const on = await addPart({ type: 'support_enforcer' });
+    expect(on.note).toBe('Supports are printed only where they are marked.');
+    expect(app().project.process.changes).toEqual({
+      enable_support: '1',
+      support_type: 'tree(manual)',
+    });
+    // One step takes both back.
+    expect(step(true)).toBe('Add supports');
+    expect(app().project.process.changes).toEqual({});
+  });
+
+  it('copies the chosen part beside itself', async () => {
+    await addPart({ type: 'negative', size_mm: [5, 5, 20], center_mm: [90, 100, 6] });
+    await copyPart({});
+    expect(last()).toMatchObject({ name: 'Hole 2', type: 'negative' });
+    near(frameOf(now(), last()).center, [97, 100, 6]);
+    // There is no room to the right any more.
+    await changePart({ part: 'Hole 2', center_mm: [113, 100, 6] });
+    await copyPart({});
+    near(frameOf(now(), last()).center, [106, 100, 6]);
+    expect(app().part).toBe(last().id);
+    await deletePart({});
+    expect(now().parts.map((p) => p.name)).toEqual(['body1', 'Hole', 'Hole 2']);
+    await expect(deletePart({})).rejects.toThrow('Say which part');
+  });
+
+  it('gives each piece the areas that lie in it when an object is split', async () => {
+    start(
+      item('two', {
+        parts: [
+          part('left'),
+          part('right', { matrix: matrixOf([50, 0, 0], [0, 0, 0, 1], [1, 1, 1]) }),
+        ],
+      }),
+    );
+    await addPart({ type: 'negative', size_mm: [5, 5, 20], center_mm: [150, 100, 6] });
+    await addPart({ type: 'modifier', size_mm: [100, 40, 4], center_mm: [125, 100, 2] });
+    await splitObject({ objects: ['two'] });
+    expect(app().project.items.map((i) => [i.name, ...i.parts.map((p) => p.name)])).toEqual([
+      ['left', 'left', 'Area'],
+      ['right', 'right', 'Hole', 'Area'],
+    ]);
+    near(space(now().parts[1]).min, [75, 80, 0]);
+    near(itemBox(now(1)).min, [135, 90, 0]);
+  });
+
+  it('merges objects without moving anything', async () => {
+    start(
+      item('a', { settings: { wall_loops: '3', layer_height: '0.1' } }),
+      item('b', {
+        position: [160, 120, 10],
+        rotation: axisAngle([1, 0, 0], 90),
+        settings: { wall_loops: '5', extruder: '2', layer_height: '0.3' },
+      }),
+    );
+    const was = app().project.items.map(itemBox);
+    const r = await mergeObjects({ objects: ['a', 'b'], name: 'both' });
+    expect(app().project.items).toHaveLength(1);
+    expect(r).toMatchObject({ name: 'both', filaments: [1, 2] });
+    // What only a whole object can have comes from the first one.
+    expect(now().settings).toEqual({ wall_loops: '3', layer_height: '0.1' });
+    expect(now().parts.map((p) => [p.name, p.settings])).toEqual([
+      ['a', { extruder: '1' }],
+      ['b', { wall_loops: '5', extruder: '2' }],
+    ]);
+    now().parts.forEach((p, i) => {
+      near(space(p).min, was[i].min);
+      near(space(p).max, was[i].max);
+    });
+    await expect(mergeObjects({})).rejects.toThrow('at least two');
+  });
+
+  describe('settings of their own', () => {
+    it('go to objects and parts, as far as the engine allows it', async () => {
+      await addPart({ type: 'modifier' });
+      await changeSettings({ settings: { layer_height: 0.12, wall_loops: 3 }, object: 'body' });
+      expect(now().settings).toEqual({ layer_height: '0.12', wall_loops: '3' });
+      const r = await changeSettings({
+        settings: { wall_loops: 6 },
+        object: 'body',
+        part: 'Area',
+      });
+      expect(r.changed).toEqual([{ key: 'wall_loops', name: 'Wall loops', from: '3', to: '6' }]);
+      expect(last().settings).toEqual({ wall_loops: '6' });
+      const wrong = (settings: Record<string, number>, part?: string) =>
+        expect(changeSettings({ settings, object: 'body', part })).rejects;
+      await wrong({ skirt_loops: 2 }).toThrow('applies to the whole print');
+      await wrong({ layer_height: 0.1 }, 'Area').toThrow('applies to a whole object');
+      await changePart({ part: 'Area', type: 'support_blocker' });
+      await wrong({ wall_loops: 2 }, 'No supports').toThrow('is not printed');
+      await expect(changeSettings({ settings: { wall_loops: 2 }, part: 'x' })).rejects.toThrow(
+        'Say which object',
+      );
+    });
+
+    it('go back to those of the print, but the filament stays', async () => {
+      start(item('body', { settings: { extruder: '2', wall_loops: '4' } }));
+      await resetSettings({ object: 'body' });
+      expect(now().settings).toEqual({ extruder: '2' });
+    });
+
+    it('are judged by what holds there', async () => {
+      // Supports are off for the print, but on for this object.
+      const quiet = await changeSettings({
+        settings: { enable_support: true, support_threshold_angle: 40 },
+        object: 'body',
+      });
+      expect(quiet).not.toHaveProperty('note');
+      expect(await changeSettings({ settings: { support_threshold_angle: 40 } })).toMatchObject({
+        note: expect.stringContaining('support_threshold_angle has no effect'),
+      });
+    });
+
+    it('are announced by the search', async () => {
+      const own = async (query: string) =>
+        (await findSettings({ query, limit: 1 })).settings[0].own_value_for;
+      expect(await own('wall_loops')).toBe('objects and parts');
+      expect(await own('layer_height')).toBe('objects');
+      expect(await own('skirt_loops')).toBe('none');
+      expect(await own('nozzle_temperature')).toBe('none');
+    });
+  });
+
+  it('describes parts with their place', async () => {
+    await addPart({ type: 'support_enforcer', size_mm: [4, 5, 6], center_mm: [90, 95, 3] });
+    const { parts } = describeItem(now()) as { parts: Array<{ size_mm: Vec3 }> };
+    expect(parts[0]).toEqual({
+      id: 'body1',
+      name: 'body1',
+      type: 'part',
+      size_mm: [30, 20, 12],
+      center_mm: [100, 100, 6],
+    });
+    expect(parts[1].size_mm).toEqual([4, 5, 6]);
+  });
+});

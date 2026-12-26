@@ -14,7 +14,7 @@ const def = (d: Partial<OptionDef>): OptionDef => ({
   min: null,
   max: null,
   default: '0',
-  scope: 'object',
+  scope: 'print',
   ...d,
 });
 

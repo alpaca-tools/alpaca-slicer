@@ -7,11 +7,11 @@ import {
   changedSettings,
   isEditable,
   kindOf,
+  relevant,
   searchSettings,
   type Where,
 } from '../settings/edit.ts';
 import { PAGES } from '../settings/layout.ts';
-import { matters } from '../settings/relevance.ts';
 import { Options } from './bits.tsx';
 import { Field } from './Field.tsx';
 import { useSetup } from './use.ts';
@@ -27,7 +27,7 @@ export function Settings() {
 }
 
 function Panel() {
-  const { schema, project, config } = useSetup();
+  const { schema, catalog, project } = useSetup();
   const query = useApp((s) => s.settingsQuery);
   const search = useDeferredValue(query);
   const [level, setLevel] = useState<Level>(
@@ -47,7 +47,7 @@ function Panel() {
     return (
       isEditable(k, def) &&
       LEVELS.indexOf(def.mode as Level) <= LEVELS.indexOf(level) &&
-      matters(k, config)
+      relevant(schema, catalog, project, k)
     );
   };
   const where = (k?: string): Where => {

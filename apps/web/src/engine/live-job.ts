@@ -65,7 +65,10 @@ export function onlyExact(project: Project, plate: string, config: Config): stri
     for (const p of parts) {
       const c = { ...own, ...p.settings };
       if (at(c.sparse_infill_pattern) === 'lightning') found.add('lightning infill');
-      if (!/^(|none|disabled_fuzzy)$/.test(at(c.fuzzy_skin) ?? '')) found.add('fuzzy skin');
+      const fuzzy = at(c.fuzzy_skin) ?? '';
+      if (!/^(|none|disabled_fuzzy)$/.test(fuzzy)) found.add('fuzzy skin');
+      else if (fuzzy === 'none' && p.paint?.fuzzy?.length) found.add('fuzzy skin');
+      if (p.paint?.seam?.length) found.add('the painted seam');
       if (p.paint?.color?.length) found.add('painted colours');
     }
   }

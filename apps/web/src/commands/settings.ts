@@ -11,21 +11,22 @@ import {
   isEditable,
   kindOf,
   labelOf,
+  mayOwn,
   parseSetting,
   placeOf,
   readable,
+  relevant,
   searchSettings,
   spoken,
   valueAt,
   type Where,
   withSetting,
 } from '../settings/edit.ts';
-import { matters } from '../settings/relevance.ts';
 import { purgePair } from '../settings/resolve.ts';
 import { forgetPreset, savedPresets, savePreset } from '../settings/saved.ts';
 import { entryType, list, parseInput } from '../settings/values.ts';
 import { command } from './registry.ts';
-import { findItem, loaded, names, objectsInput, targets } from './shared.ts';
+import { findItem, findPart, loaded, names, objectsInput, targets } from './shared.ts';
 
 function option(key: string): OptionDef {
   const { schema } = loaded();
@@ -42,7 +43,7 @@ const placeInput = {
     .string()
     .optional()
     .describe('Id or name of one object: applies there only, not to the whole print'),
-  part: z.string().optional().describe('Id of a part or modifier of that object'),
+  part: z.string().optional().describe('Id or name of a part of that object'),
   filament: z
     .number()
     .int()
@@ -57,13 +58,18 @@ function whereFor(
   at: { object?: string; part?: string; filament?: number },
 ): Where {
   if (at.object) {
-    if (def.scope !== 'object')
-      throw new Error(`${labelOf(key, def)} applies to the whole print, not to one object.`);
     const item = findItem(at.object);
-    if (at.part && !item.parts.some((p) => p.id === at.part))
-      throw new Error(`“${item.name}” has no part ${at.part}.`);
-    return { kind: 'object', object: item.id, part: at.part };
+    if (!mayOwn(def))
+      throw new Error(`${labelOf(key, def)} applies to the whole print, not to one object.`);
+    if (!at.part) return { kind: 'object', object: item.id };
+    const part = findPart(item, at.part);
+    if (!mayOwn(def, true))
+      throw new Error(`${labelOf(key, def)} applies to a whole object, not to one of its parts.`);
+    if (part.type !== 'part' && part.type !== 'modifier')
+      throw new Error(`“${part.name}” is not printed, so it has no settings.`);
+    return { kind: 'object', object: item.id, part: part.id };
   }
+  if (at.part) throw new Error('Say which object the part belongs to.');
   const kind = kindOf(def);
   return kind === 'filament' ? { kind, slot: (at.filament ?? 1) - 1 } : { kind };
 }
@@ -92,7 +98,6 @@ export const findSettings = command({
   effect: 'none',
   run({ query, limit }) {
     const { schema, catalog, project } = loaded();
-    const config = configOf(schema, catalog, project);
     const keys = searchSettings(schema, query);
     return {
       settings: keys.slice(0, limit).map((key) => {
@@ -107,8 +112,11 @@ export const findSettings = command({
           ...(def.max !== null ? { max: def.max } : {}),
           belongs_to: kindOf(def),
           page: placeOf(key),
-          per_object: def.scope === 'object',
-          ...(matters(key, config) ? {} : { note: 'Has no effect with the current settings.' }),
+          // Where a value of its own is possible besides the one for the whole print.
+          own_value_for: mayOwn(def, true) ? 'objects and parts' : mayOwn(def) ? 'objects' : 'none',
+          ...(relevant(schema, catalog, project, key)
+            ? {}
+            : { note: 'Has no effect with the current settings.' }),
         };
       }),
       more: Math.max(0, keys.length - limit),
@@ -134,7 +142,7 @@ export const changeSettings = command({
   name: 'change_settings',
   title: 'Change settings',
   description:
-    'Changes one or more settings, for example {"wall_loops": 3, "sparse_infill_density": "25%", "enable_support": true}. Values are checked; nothing changes if one is wrong. “default” leaves a filament setting to the printer. With `object` they apply to that object only. The plate is sliced again afterwards. Returns the old and new values.',
+    'Changes one or more settings, for example {"wall_loops": 3, "sparse_infill_density": "25%", "enable_support": true}. Values are checked; nothing changes if one is wrong. “default” leaves a filament setting to the printer. With `object` they apply to that object only, with `part` too to one of its parts, for example an area made with add_part; find_settings tells which settings can do that. The plate is sliced again afterwards. Returns the old and new values.',
   input: z.object({
     settings: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])),
     ...placeInput,
@@ -146,10 +154,12 @@ export const changeSettings = command({
     const entries = Object.entries(settings);
     if (!entries.length) throw new Error('Give at least one setting.');
     let project = s.project;
+    const spots = new Map<string, Where>();
     const done = entries.map(([key, input]) => {
       const def = option(key);
       const value = parseSetting(s.schema, key, input);
       const where = whereFor(key, def, place);
+      spots.set(key, where);
       const old = valueAt(s.schema, s.catalog, project, key, where).value;
       project = withSetting(s.schema, s.catalog, project, key, value, where);
       return { key, name: labelOf(key, def), from: spoken(old), to: spoken(value) };
@@ -159,8 +169,9 @@ export const changeSettings = command({
       project,
       merge && `${merge}:${entries.map(([k]) => k).join()}`,
     );
-    const config = configOf(s.schema, s.catalog, project);
-    const idle = done.filter((d) => !matters(d.key, config)).map((d) => d.key);
+    const idle = done
+      .filter((d) => !relevant(s.schema, s.catalog, project, d.key, spots.get(d.key)))
+      .map((d) => d.key);
     return {
       changed: done,
       ...(idle.length
@@ -196,10 +207,18 @@ export const resetSettings = command({
         );
     } else if (place.object) {
       const item = findItem(place.object);
-      project = {
-        ...project,
-        items: project.items.map((i) => (i.id === item.id ? { ...i, settings: {} } : i)),
-      };
+      const part = place.part && findPart(item, place.part).id;
+      // The filament is not a setting that came from somewhere else.
+      const bare = ({ extruder }: Record<string, string>): Record<string, string> =>
+        extruder ? { extruder } : {};
+      project = changeItems(project, [item.id], (i) =>
+        part
+          ? {
+              ...i,
+              parts: i.parts.map((p) => (p.id === part ? { ...p, settings: bare(p.settings) } : p)),
+            }
+          : { ...i, settings: bare(i.settings) },
+      );
     } else {
       project = {
         ...project,

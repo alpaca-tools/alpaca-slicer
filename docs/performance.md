@@ -65,6 +65,9 @@ how far outer walls lie apart. To repeat it: `node scripts/slice.ts --out dir fi
 
 Layers are compared without their supports, because OrcaSlicer gives those a layer height of their own.
 
+A cube with an area of denser infill, a hole or an added part is within 0.5 % of OrcaSlicer. Where areas ask
+for supports or keep them away, the mushroom is within 1.9 %.
+
 The quick preview leaves some things to OrcaSlicer, and says so when a print has them: tree supports, painted
 supports and colours, rafts, lightning infill and fuzzy skin. It shows walls of even width where OrcaSlicer
 would vary it (Arachne). Files for the printer never come from the quick preview.

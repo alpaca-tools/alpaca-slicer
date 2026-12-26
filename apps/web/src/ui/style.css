@@ -91,6 +91,82 @@ main.over::after {
   padding: 10vw;
 }
 
+/* ---- grips on a selected part ---- */
+
+.grips {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.grips .grip {
+  position: absolute;
+  left: -20px;
+  top: -20px;
+  display: grid;
+  place-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  outline: none;
+  cursor: grab;
+  touch-action: none;
+  pointer-events: auto;
+}
+
+.grip[hidden],
+.grips.whole .grip:not(.lift) {
+  display: none;
+}
+
+.grip:active {
+  cursor: grabbing;
+}
+
+.grip::before {
+  content: "";
+  width: 13px;
+  height: 13px;
+  border: 2.5px solid var(--back);
+  border-radius: 50%;
+  background: var(--ink);
+  box-shadow: 0 0 0 1px var(--ink);
+  transition: scale 0.12s;
+}
+
+.grip.lift::before {
+  width: 22px;
+  height: 26px;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  clip-path: polygon(
+    50% 0,
+    100% 40%,
+    66% 40%,
+    66% 60%,
+    100% 60%,
+    50% 100%,
+    0 60%,
+    34% 60%,
+    34% 40%,
+    0 40%
+  );
+}
+
+.grip.far:not(.lift)::before {
+  opacity: 0.45;
+}
+
+.grip:is(:hover, :active, :focus-visible)::before {
+  scale: 1.35;
+}
+
+.grip:focus-visible::before {
+  background: var(--thread);
+}
+
 /* ---- top ---- */
 
 .top {
@@ -174,7 +250,9 @@ kbd {
   font-weight: 550;
 }
 
-.tools .swatches {
+.tools > .swatches {
+  flex: none;
+  flex-wrap: nowrap;
   margin: 0;
   padding: 0 8px;
 }
@@ -385,6 +463,13 @@ kbd {
   width: 340px;
 }
 
+.pop h2 {
+  margin: 0 0 6px;
+  font-size: 14px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
 .pop h3,
 .settings h3 {
   margin: 16px 0 6px;
@@ -395,8 +480,6 @@ kbd {
 
 .pop h3:first-child {
   margin-top: 0;
-  color: var(--ink);
-  overflow-wrap: anywhere;
 }
 
 .options {
@@ -515,6 +598,14 @@ input[type="search"]::-webkit-search-cancel-button {
 
 .line .swatches {
   margin: 0;
+}
+
+.dab {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 7px;
+  border-radius: 50%;
 }
 
 .swatch {
@@ -773,6 +864,17 @@ input[type="range"]::-moz-range-thumb {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 8px;
+}
+
+.grid2 {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+}
+
+.grid3 + .options,
+.grid2 + .options {
+  margin-top: 10px;
 }
 
 .grid3 label > span:first-child {
@@ -1196,6 +1298,13 @@ dd {
   width: 18px;
   height: 7px;
   border-radius: 4px;
+}
+
+.legend li i.dot {
+  width: 7px;
+  margin: 0 5.5px;
+  border-radius: 2px;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 45%, transparent);
 }
 
 .legend [aria-pressed="false"] {

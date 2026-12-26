@@ -70,6 +70,7 @@ export interface State {
   layers: { from: number; to: number | null };
   /** Share of the topmost layer's moves that are shown. */
   progress: number;
+  /** Kinds of lines, and `Seam` for the marks where outer walls start. */
   hidden: string[];
   results: Record<string, PlateResult>;
   live: Record<string, LiveResult | undefined>;
@@ -112,7 +113,7 @@ export const useApp = create<State>(() => ({
   colorBy: null,
   layers: { from: 0, to: null },
   progress: 1,
-  hidden: ['Travel'],
+  hidden: ['Travel', 'Seam'],
   results: {},
   live: {},
   towers: {},

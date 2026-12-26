@@ -46,6 +46,7 @@ export function matrixOf(position: Vec3, [x, y, z, w]: Quat, [sx, sy, sz]: Vec3)
   ];
 }
 
+export const quatMatrix = (q: Quat): Mat4 => matrixOf([0, 0, 0], q, [1, 1, 1]);
 export const itemMatrix = (item: Item): Mat4 => matrixOf(item.position, item.rotation, item.scale);
 export const partOnPlate = (item: Item, part: Part): Mat4 =>
   multiply(itemMatrix(item), part.matrix);
@@ -132,4 +133,14 @@ export function dropped(item: Item): Item {
   return { ...item, position: [x, y, z - lift] };
 }
 
-export const meshBox = (id: string): Box => boxOf(getMesh(id));
+const spaces = new WeakMap<Mesh, Box>();
+/** The space a mesh takes up in its own coordinates. */
+export function meshBox(id: string): Box {
+  const mesh = getMesh(id);
+  let box = spaces.get(mesh);
+  if (!box) {
+    box = boxOf(mesh);
+    spaces.set(mesh, box);
+  }
+  return box;
+}

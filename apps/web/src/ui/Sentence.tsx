@@ -3,6 +3,7 @@
  * change most, and whatever else was changed joins the sentence.
  */
 import type { ReactNode } from 'react';
+import { startPainting } from '../commands/paint.ts';
 import { act } from '../commands/registry.ts';
 import {
   choosePlateType,
@@ -12,7 +13,7 @@ import {
   setFilament,
   setPurge,
 } from '../commands/settings.ts';
-import { set } from '../project/store.ts';
+import { set, useApp } from '../project/store.ts';
 import { changedSettings, choiceLabel, labelOf, readable } from '../settings/edit.ts';
 import { purgePair } from '../settings/resolve.ts';
 import { savedPresets } from '../settings/saved.ts';
@@ -464,9 +465,15 @@ function SupportWord() {
   const type = value('support_type');
   const tree = type.startsWith('tree');
   const manual = type.endsWith('(manual)');
-  const now = !on ? 'none' : manual ? 'painted' : tree ? 'tree' : 'normal';
+  const now = !on ? 'none' : manual ? 'marked' : tree ? 'tree' : 'normal';
   const { changes } = project.process;
-  const pick = (id: string) => {
+  const selection = useApp((s) => s.selection);
+  // The brush needs to know which object is meant.
+  const canPaint = (selection.length || project.items.length) === 1;
+  const marked = project.items.some((i) =>
+    i.parts.some((p) => p.type === 'support_enforcer' || p.paint.support?.length),
+  );
+  const pick = (id: string, close: () => void) => {
     if (id === 'none') change({ enable_support: false });
     else
       change({
@@ -474,6 +481,7 @@ function SupportWord() {
         support_type:
           id === 'tree' ? 'tree(auto)' : id === 'normal' ? 'normal(auto)' : 'tree(manual)',
       });
+    if (id === 'marked' && canPaint && !marked) act(startPainting.support({}).then(close));
   };
   return (
     <Word
@@ -484,17 +492,17 @@ function SupportWord() {
         'support_on_build_plate_only',
         'support_threshold_angle',
       ].some((k) => k in changes)}
-      panel={() => (
+      panel={(close) => (
         <>
           <Options
             label="Supports"
             value={now}
-            onChange={pick}
+            onChange={(id) => pick(id, close)}
             options={[
               { id: 'none', label: 'None' },
               { id: 'tree', label: 'Tree', note: 'easy to remove' },
               { id: 'normal', label: 'Normal', note: 'for wide, flat overhangs' },
-              { id: 'painted', label: 'Only where painted' },
+              { id: 'marked', label: 'Only where marked', note: 'with a brush' },
             ]}
           />
           {on && (
@@ -505,6 +513,17 @@ function SupportWord() {
                 onChange={(v) => change({ support_on_build_plate_only: v })}
               />
               {!manual && <Field k="support_threshold_angle" />}
+              {canPaint ? (
+                <button
+                  type="button"
+                  className="quiet"
+                  onClick={() => act(startPainting.support({}).then(close))}
+                >
+                  {manual ? 'Paint where' : 'Paint where, or where not'}
+                </button>
+              ) : (
+                manual && !marked && <p className="hint">Select an object to paint them on.</p>
+              )}
             </>
           )}
         </>
@@ -513,7 +532,7 @@ function SupportWord() {
       {!on
         ? 'no supports'
         : manual
-          ? 'painted supports'
+          ? 'supports where marked'
           : tree
             ? 'tree supports'
             : 'normal supports'}
