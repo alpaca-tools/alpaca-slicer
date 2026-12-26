@@ -8,7 +8,7 @@ import {
   type Mesh,
   multiply,
 } from '@alpaca/formats';
-import type { Item, Quat, Vec3 } from './types.ts';
+import type { Item, Part, Quat, Vec3 } from './types.ts';
 
 const meshes = new Map<string, Mesh>();
 let seq = 0;
@@ -47,6 +47,8 @@ export function matrixOf(position: Vec3, [x, y, z, w]: Quat, [sx, sy, sz]: Vec3)
 }
 
 export const itemMatrix = (item: Item): Mat4 => matrixOf(item.position, item.rotation, item.scale);
+export const partOnPlate = (item: Item, part: Part): Mat4 =>
+  multiply(itemMatrix(item), part.matrix);
 
 export function quatMultiply(a: Quat, b: Quat): Quat {
   const [ax, ay, az, aw] = a;

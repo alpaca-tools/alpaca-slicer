@@ -67,6 +67,17 @@ export const sliced = (page: Page) =>
 export const run = (page: Page, name: string, input: unknown = {}): Promise<any> =>
   page.evaluate(([n, i]) => (window as any).alpaca.run(n, i), [name, input] as const);
 
+/** Until the view has flown to what was opened. */
+export async function still(page: Page) {
+  let before = '';
+  for (let i = 0; i < 60; i++) {
+    const now = (await page.locator('canvas').first().screenshot()).toString('base64');
+    if (now === before) return;
+    before = now;
+    await page.waitForTimeout(100);
+  }
+}
+
 /** Fails a test when the page logs an error. */
 export const test = base.extend<{ quiet: undefined }>({
   quiet: [

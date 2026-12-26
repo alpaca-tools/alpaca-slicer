@@ -174,6 +174,15 @@ kbd {
   font-weight: 550;
 }
 
+.tools .swatches {
+  margin: 0;
+  padding: 0 8px;
+}
+
+.colors .spool + .spool {
+  margin-left: -6px;
+}
+
 .tools > button:hover,
 .tools > button[aria-expanded="true"] {
   background: var(--well);
@@ -368,6 +377,8 @@ kbd {
   box-shadow: 0 18px 60px -12px rgb(20 10 60 / 0.5);
   font-size: 15px;
   line-height: 1.45;
+  white-space: normal;
+  text-align: start;
 }
 
 .pop.wide {
@@ -513,7 +524,7 @@ input[type="search"]::-webkit-search-cancel-button {
   box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--ink) 28%, transparent);
 }
 
-.swatch[aria-pressed="true"] {
+.swatch:is([aria-pressed="true"], [aria-checked="true"]) {
   box-shadow:
     0 0 0 2.5px var(--sheet),
     0 0 0 5px var(--ink);
@@ -816,6 +827,11 @@ dl .pair {
   display: contents;
 }
 
+/* Its words stand under those of the list. */
+dl + .quiet {
+  margin-left: -10px;
+}
+
 dt {
   color: var(--soft);
 }
@@ -1088,26 +1104,57 @@ dd {
   border-radius: 50%;
 }
 
-.handle span {
+.here {
   position: absolute;
-  right: 26px;
-  top: 50%;
-  translate: 0 -50%;
+  right: 42px;
+  translate: 0 50%;
   white-space: nowrap;
   text-align: right;
   font-size: 15px;
   color: var(--soft);
-  pointer-events: none;
 }
 
-.handle b {
+.here .word {
+  color: inherit;
+}
+
+.here b {
   font-size: 22px;
   color: var(--ink);
 }
 
-.handle small {
+.here > small {
   display: block;
   font-size: 13px;
+}
+
+.here .swatches {
+  align-items: center;
+}
+
+/* Something happens at a layer: another filament, or a pause. */
+.mark {
+  position: absolute;
+  left: 11px;
+  width: 18px;
+  height: 7px;
+  margin-bottom: -3.5px;
+  border-radius: 4px;
+  outline: 2px solid var(--back);
+}
+
+.mark.pause {
+  height: 14px;
+  margin-bottom: -7px;
+  background: var(--ink);
+}
+
+.mark.pause::after {
+  content: "";
+  position: absolute;
+  inset: 3px 6px;
+  border: solid var(--back);
+  border-width: 0 2px;
 }
 
 .moves {
@@ -1154,6 +1201,23 @@ dd {
 .legend [aria-pressed="false"] {
   opacity: 0.42;
   text-decoration: line-through;
+}
+
+.legend li small {
+  color: var(--soft);
+  font-size: 13px;
+}
+
+/* How long each kind of line takes is for those who ask. */
+@media (hover: hover) {
+  .legend li small {
+    opacity: 0;
+    transition: opacity 0.15s;
+  }
+
+  .legend ul:is(:hover, :focus-within) small {
+    opacity: 1;
+  }
 }
 
 .ramp {

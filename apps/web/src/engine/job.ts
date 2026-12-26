@@ -1,13 +1,12 @@
 /** What the engine gets to see of the project. */
-import { multiply } from '@alpaca/formats';
-import { getMesh, itemMatrix } from '../project/meshes.ts';
+import { eventsOn, heeded } from '../project/events.ts';
+import { getMesh, partOnPlate } from '../project/meshes.ts';
 import type { Item, Project } from '../project/types.ts';
 import type { Catalog } from '../settings/catalog.ts';
 import { resolve } from '../settings/resolve.ts';
 import type { Config, JobObject, Schema, SliceJob } from './types.ts';
 
 export function jobObject(item: Item): JobObject {
-  const m = itemMatrix(item);
   // The engine needs a solid part first: it stands for the object.
   const parts = [...item.parts].sort(
     (a, b) => Number(b.type === 'part') - Number(a.type === 'part'),
@@ -19,7 +18,7 @@ export function jobObject(item: Item): JobObject {
       name: p.name,
       type: p.type,
       mesh: getMesh(p.mesh),
-      transform: multiply(m, p.matrix),
+      transform: partOnPlate(item, p),
       config: p.settings,
       paint: p.paint,
     })),
@@ -53,13 +52,23 @@ export function jobFor(
   schema: Schema,
   catalog: Catalog,
 ): SliceJob {
+  const config = plateConfig(project, plate, schema, catalog);
+  const items = printed(project, plate);
   return {
-    config: plateConfig(project, plate, schema, catalog),
-    objects: printed(project, plate).map(jobObject),
-    customGcodes: project.plates.find((p) => p.id === plate)?.events,
+    config,
+    objects: items.map(jobObject),
+    customGcodes: heeded(eventsOn(project, plate), items, config),
     mixedTemperatures: project.mixedTemperatures,
   };
 }
+
+const ids = new WeakMap<object, number>();
+let count = 0;
+/** Paint never changes either, there is only new paint. Its codes can be half a million letters. */
+export const idOf = (paint: object): number => {
+  if (!ids.has(paint)) ids.set(paint, ++count);
+  return ids.get(paint)!;
+};
 
 const keys = new WeakMap<Project, Map<string, string>>();
 
@@ -71,7 +80,13 @@ export function jobKey(project: Project, plate: string): string {
   if (key === undefined) {
     const { printer, process, filaments, bedType } = project;
     const p = project.plates.find((x) => x.id === plate);
-    const items = printed(project, plate).map(({ id, plate, ...rest }) => rest);
+    const items = printed(project, plate).map(({ id, plate, parts, ...rest }) => ({
+      ...rest,
+      parts: parts.map(({ paint, ...part }) => ({
+        ...part,
+        paint: Object.entries(paint).map(([layer, codes]) => [layer, idOf(codes)]),
+      })),
+    }));
     const mixed = !!project.mixedTemperatures;
     key = JSON.stringify([printer, process, filaments, bedType, p?.events, p?.tower, mixed, items]);
     known.set(plate, key);

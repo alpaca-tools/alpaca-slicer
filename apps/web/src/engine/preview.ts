@@ -3,7 +3,7 @@
  * Both are toolpaths; the live one comes in pieces of a few layers.
  */
 import { FEATURES, type Toolpath, TRAVEL } from '@alpaca/formats';
-import { app, type State } from '../project/store.ts';
+import { app, type ColorBy, type State } from '../project/store.ts';
 import { jobKey } from './job.ts';
 
 export interface PathPiece {
@@ -63,6 +63,10 @@ export function kindsIn(preview: Preview): Kinds {
   }
   return all;
 }
+
+/** What the colours show: the filaments when there are several, else the kind of line. */
+export const colorByOf = (s: State, preview: Preview): ColorBy =>
+  s.colorBy ?? (kindsIn(preview).tools.size > 1 ? 'filament' : 'feature');
 
 /** Names of what is printed on one layer. */
 export function printedOn(preview: Preview, layer: number): string[] {

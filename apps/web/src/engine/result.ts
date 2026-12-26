@@ -1,8 +1,21 @@
 /** Puts a slice into words and numbers for the interface and for agents. */
-import { FEATURES, type SliceStats, wasteOf } from '@alpaca/formats';
+import { FEATURES, type FeatureName, featureNamed, modelSeconds } from '@alpaca/formats';
 import type { LiveNumbers, LiveResult } from '../project/store.ts';
 import { num } from '../settings/values.ts';
+import { type Cost, costOf } from './changes.ts';
 import type { Config, SliceResult } from './types.ts';
+
+/** What it takes to go from one filament to another. */
+export interface ChangeCosts {
+  count: number;
+  /** With the prime tower. */
+  seconds: number;
+  towerSeconds: number;
+  /** Filament that doesn't end up in the model: purged, and in the prime tower. */
+  grams: number;
+  purgedGrams: number;
+  towerGrams: number;
+}
 
 export interface Summary {
   seconds: number;
@@ -13,39 +26,50 @@ export interface Summary {
   grams: number;
   metres: number;
   cost: number;
+  /** Empty when it isn't known how the filament is shared out. */
   perFilament: Array<{ slot: number; grams: number; metres: number }>;
-  /** Grams that don't end up in the model. */
-  wasteGrams: number;
-  changes: number;
+  changes: ChangeCosts;
+  /** Seconds for each kind of line; only the exact engine knows. */
+  kinds: Map<FeatureName, number>;
   supports: boolean;
   warnings: string[];
 }
 
 const cache = new WeakMap<SliceResult, Summary>();
 
-/** Orca notes the time for the model alone in the header: "; model printing time: 1h 36m 11s; …" */
-function modelSeconds(gcode: Uint8Array): number {
-  const head = new TextDecoder('latin1').decode(gcode.subarray(0, 4096));
-  const text = /model printing time: ([^;\n]+)/.exec(head)?.[1];
-  if (!text) return Number.POSITIVE_INFINITY;
-  const unit = { d: 86400, h: 3600, m: 60, s: 1 } as Record<string, number>;
-  return [...text.matchAll(/(\d+)([dhms])/g)].reduce((t, m) => t + Number(m[1]) * unit[m[2]], 0);
-}
-
 const sum = (a: number[]) => a.reduce((x, y) => x + y, 0);
 
 /** Notes that come with every slice for these printers and ask for nothing. */
 const NOISE = /timelapse|^\s*$/i;
 
+const TOWER = 'Prime tower';
+
+function kindsOf(roles: Record<string, number>, travel: number): Map<FeatureName, number> {
+  const kinds = new Map<FeatureName, number>([['Travel', travel]]);
+  for (const [name, seconds] of Object.entries(roles)) {
+    const kind = FEATURES[featureNamed(name)];
+    kinds.set(kind, (kinds.get(kind) ?? 0) + seconds);
+  }
+  return kinds;
+}
+
 export function summarize(result: SliceResult, config: Config): Summary {
   let s = cache.get(result);
   if (s) return s;
-  const stats = result.report.stats as SliceStats;
-  const several = stats.filamentG.filter((g) => g > 0).length > 1;
-  const waste = several ? wasteOf(result.gcode, result.toolpath) : { purged: 0, tower: 0 };
+  const stats = result.report.stats!;
+  const { seconds, volumes } = stats.usage;
+  const weigh = (mm3: number[]) =>
+    sum(mm3.map((v, t) => (v / 1000) * num(config.filament_density, t, 1.24)));
+  const purgedGrams = weigh(volumes.flushed);
+  const towerGrams = weigh(
+    stats.filamentCm3.map((v, t) =>
+      Math.max(0, v * 1000 - volumes.model[t] - volumes.support[t] - volumes.flushed[t]),
+    ),
+  );
+  const model = modelSeconds(result.gcode);
   s = {
     seconds: stats.printTimeSec,
-    prepareSeconds: Math.max(0, stats.printTimeSec - modelSeconds(result.gcode)),
+    prepareSeconds: model === null ? 0 : Math.max(0, stats.printTimeSec - model),
     layers: stats.layers,
     height: stats.maxZ,
     grams: sum(stats.filamentG),
@@ -54,8 +78,15 @@ export function summarize(result: SliceResult, config: Config): Summary {
     perFilament: stats.filamentG.flatMap((grams, slot) =>
       grams > 0 ? [{ slot, grams, metres: stats.filamentMm[slot] / 1000 }] : [],
     ),
-    wasteGrams: ((waste.purged + waste.tower) / 1000) * num(config.filament_density, 0, 1.24),
-    changes: Math.max(0, (stats.sliceInfo?.filamentChangeSequence?.length ?? 1) - 1),
+    changes: {
+      count: Math.max(0, (stats.sliceInfo?.filamentChangeSequence?.length ?? 1) - 1),
+      seconds: seconds.change + (seconds.roles[TOWER] ?? 0),
+      towerSeconds: seconds.roles[TOWER] ?? 0,
+      grams: purgedGrams + towerGrams,
+      purgedGrams,
+      towerGrams,
+    },
+    kinds: kindsOf(seconds.roles, seconds.travel),
     supports: result.toolpath.feature.includes(FEATURES.indexOf('Support')),
     warnings: [
       ...new Set(result.report.warnings.map((w) => w.message.trim()).filter((m) => !NOISE.test(m))),
@@ -66,7 +97,15 @@ export function summarize(result: SliceResult, config: Config): Summary {
 }
 
 /** How far the live numbers were off the last time, and how long the printer prepares itself. */
-const learned = new Map<string, { seconds: number; grams: number }>();
+interface Lesson {
+  seconds: number;
+  grams: number;
+}
+const learned = new Map<string, Lesson>();
+/** The same for changes of filament: what one of them costs on a printer, and how many a plate has. */
+const each = new Map<string, Record<keyof Cost, number>>();
+const EXPECTED: Record<keyof Cost, number> = { change: 1, tower: 1, purged: 1, built: 1 };
+const counted = new Map<string, { paint: string; share: number }>();
 const preparing = new Map<string, number>();
 /** What Bambu printers take on average before the first layer. */
 const PREPARE = 375;
@@ -78,8 +117,8 @@ const lesson = (printer: string, plate: string, missing: string[]) =>
 /** Orca's time includes what printers do between layers, and moves the live engine doesn't have. */
 const usual = (n: LiveNumbers) => n.seconds * 1.13 + n.layers * 0.4;
 
-const weightOf = (n: LiveNumbers, config: Config) =>
-  n.volume.map(
+const weightOf = (volume: number[], config: Config) =>
+  volume.map(
     (v, t) =>
       (v / 1000) *
       num(config.filament_density, t, 1.24) *
@@ -94,22 +133,34 @@ export function learn(
   printer: string,
   plate: string,
 ) {
-  if (!live.numbers) return;
+  const n = live.numbers;
+  if (!n) return;
   const s = summarize(exact, config);
   preparing.set(printer, s.prepareSeconds);
-  const grams = sum(weightOf(live.numbers, config));
-  const seconds = usual(live.numbers);
+  const grams = sum(weightOf(n.volume, config));
+  const seconds = usual(n);
   if (seconds > 0 && grams > 0)
     learned.set(lesson(printer, plate, missingIn(live)), {
-      seconds: (s.seconds - s.prepareSeconds) / seconds,
-      grams: s.grams / grams,
+      seconds: (s.seconds - s.prepareSeconds - s.changes.seconds) / seconds,
+      grams: (s.grams - s.changes.grams) / grams,
     });
+  const { count } = n.changes;
+  counted.delete(plate);
+  if (!count || !s.changes.count) return;
+  const guess = costOf(n.changes, config);
+  const share = s.changes.count / count;
+  const ratio = (real: number, guessed: number) => (real > 0 && guessed > 0 ? real / guessed : 1);
+  counted.set(plate, { paint: n.changes.paint, share });
+  each.set(printer, {
+    change: ratio(s.changes.seconds - s.changes.towerSeconds, guess.change * share),
+    tower: ratio(s.changes.towerSeconds, guess.tower),
+    purged: ratio(s.changes.purgedGrams, sum(weightOf(guess.purged, config)) * share),
+    built: ratio(s.changes.towerGrams, sum(weightOf(guess.built, config))),
+  });
 }
 
-const missingIn = (live: LiveResult) => [
-  ...live.missing,
-  ...(live.numbers?.changes ? ['filament changes'] : []),
-];
+/** Colours move filament from one spool to another, and neither the time nor the weight change much. */
+const missingIn = (live: LiveResult) => live.missing.filter((m) => m !== 'painted colours');
 
 export interface Estimate extends Summary {
   /** What it doesn't count. */
@@ -128,28 +179,45 @@ export function estimate(
   const missing = missingIn(live);
   const known = learned.get(lesson(printer, plate, missing));
   const base = known ?? learned.get(printer) ?? { seconds: 1, grams: 1 };
-  const grams = weightOf(n, config).map((g) => g * base.grams);
+  const one = each.get(printer) ?? EXPECTED;
+  const last = counted.get(plate);
+  const share = last?.paint === n.changes.paint ? last.share : 1;
+  const cost = costOf(n.changes, config);
+  const purged = weightOf(cost.purged, config).map((g) => g * one.purged * share);
+  const built = weightOf(cost.built, config).map((g) => g * one.built);
+  const grams = weightOf(n.volume, config).map(
+    (g, t) => g * base.grams + (purged[t] ?? 0) + (built[t] ?? 0),
+  );
   const metres = grams.map((g, t) => {
     const area = (Math.PI / 4) * num(config.filament_diameter, t, 1.75) ** 2;
     return g / num(config.filament_density, t, 1.24) / area;
   });
   const prepareSeconds = preparing.get(printer) ?? PREPARE;
+  const towerSeconds = cost.tower * one.tower;
+  const changing = cost.change * one.change * share + towerSeconds;
   return {
-    seconds: usual(n) * base.seconds + prepareSeconds,
+    seconds: usual(n) * base.seconds + changing + prepareSeconds,
     prepareSeconds,
     layers: n.layers,
     height: n.height,
     grams: sum(grams),
     metres: sum(metres),
     cost: sum(grams.map((g, t) => (g / 1000) * num(config.filament_cost, t))),
-    perFilament: grams.flatMap((g, slot) =>
-      g > 0 ? [{ slot, grams: g, metres: metres[slot] }] : [],
-    ),
-    wasteGrams: 0,
-    changes: n.changes,
+    perFilament: live.missing.includes('painted colours')
+      ? []
+      : grams.flatMap((g, slot) => (g > 0 ? [{ slot, grams: g, metres: metres[slot] }] : [])),
+    changes: {
+      count: Math.round(n.changes.count * share),
+      seconds: changing,
+      towerSeconds,
+      grams: sum(purged) + sum(built),
+      purgedGrams: sum(purged),
+      towerGrams: sum(built),
+    },
+    kinds: new Map(),
     supports: n.supports,
     warnings: [],
-    without: known ? [] : missing.filter((m) => m !== 'fuzzy skin' && m !== 'painted colours'),
+    without: known ? [] : missing.filter((m) => m !== 'fuzzy skin'),
   };
 }
 

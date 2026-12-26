@@ -9,6 +9,10 @@ const LOOKS: Array<[RegExp, { base: string; line: string; grain: number }]> = [
   [/engineering/i, { base: '#6d7583', line: '#eef1f7', grain: 9 }],
 ];
 
+/** How much light falls on the bed: words over it have to be readable, and the print should stand out. */
+const DAY = new THREE.Color(1.42, 1.42, 1.5);
+const NIGHT = new THREE.Color('#8a82a6');
+
 function paint(bed: Bed, type: string): HTMLCanvasElement {
   const look = LOOKS.find(([p]) => p.test(type))?.[1] ?? LOOKS[0][1];
   const scale = 2048 / Math.max(bed.width, bed.depth);
@@ -59,7 +63,13 @@ function paint(bed: Bed, type: string): HTMLCanvasElement {
 export class BedView {
   readonly object = new THREE.Group();
   private key = '';
+  private night = false;
   private top: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial> | null = null;
+
+  setNight(night: boolean) {
+    this.night = night;
+    this.top?.material.color.copy(night ? NIGHT : DAY);
+  }
 
   update(bed: Bed, type: string, maxAnisotropy: number) {
     const key = `${bed.width}|${bed.depth}|${bed.height}|${type}`;
@@ -75,6 +85,7 @@ export class BedView {
     );
     this.top.position.set(bed.width / 2, bed.depth / 2, -0.06);
     this.top.renderOrder = -2;
+    this.setNight(this.night);
     // From below, only the outline shows, so that the underside of the print can be looked at.
     const outline = new THREE.LineLoop(
       new THREE.BufferGeometry().setFromPoints(

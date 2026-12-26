@@ -13,14 +13,16 @@ import {
   setPrintable,
   splitObject,
 } from '../commands/objects.ts';
+import { clearPaint, startPainting } from '../commands/paint.ts';
 import { act } from '../commands/registry.ts';
 import { assignFilament } from '../commands/settings.ts';
+import { filamentsIn, slotOf } from '../project/filaments.ts';
 import { itemBox, sizeOf } from '../project/meshes.ts';
 import { set, useApp } from '../project/store.ts';
 import type { Item, Vec3 } from '../project/types.ts';
-import { slotOf } from '../viewer/model.ts';
 import { NumberField, Pop } from './bits.tsx';
 import { Field } from './Field.tsx';
+import { PaintBar } from './PaintBar.tsx';
 
 const AXES = ['x', 'y', 'z'] as const;
 
@@ -119,6 +121,43 @@ function Turn({ item, close }: { item: Item; close(): void }) {
   );
 }
 
+/** The filaments an object is printed with. */
+function Colors({ item }: { item: Item }) {
+  const { filaments } = useApp((s) => s.project);
+  return (
+    <span className="colors" role="img" aria-label="Colour">
+      {filamentsIn([item]).map((n) => (
+        <i key={n} className="spool" style={{ background: filaments[n - 1]?.color }} />
+      ))}
+    </span>
+  );
+}
+
+/** Which filament the object, or each of its parts, is printed with. */
+function Filaments({ item }: { item: Item }) {
+  const { filaments } = useApp((s) => s.project);
+  return (item.parts.length > 1 ? item.parts : [null]).map((part) => (
+    <div key={part?.id ?? 'all'} className="line">
+      {part && <span>{part.name}</span>}
+      <span className="swatches">
+        {filaments.map((f, i) => (
+          <button
+            key={i}
+            type="button"
+            className="swatch"
+            style={{ background: f.color }}
+            aria-label={`Filament ${i + 1}`}
+            aria-pressed={slotOf(item, part ?? item.parts[0]) === i}
+            onClick={() =>
+              act(assignFilament({ objects: [item.id], part: part?.id, filament: i + 1 }))
+            }
+          />
+        ))}
+      </span>
+    </div>
+  ));
+}
+
 const PER_OBJECT = [
   'layer_height',
   'wall_loops',
@@ -149,6 +188,7 @@ export function ObjectTools() {
       </div>
     );
   const one = items.length === 1 ? items[0] : null;
+  if (one && tool === 'paint') return <PaintBar item={one} />;
   const { filaments, plates } = project;
   const size = one && sizeOf(itemBox(one)).map((v) => v.toFixed(v < 10 ? 1 : 0));
   return (
@@ -174,41 +214,26 @@ export function ObjectTools() {
           {(close) => <Turn item={one} close={close} />}
         </Pop>
       )}
-      {one && filaments.length > 1 && (
-        <Pop
-          side="bottom"
-          title="Filament"
-          label={
-            <i
-              className="spool"
-              style={{ background: filaments[slotOf(one, one.parts[0])]?.color }}
-              role="img"
-              aria-label="Filament"
-            />
-          }
-        >
-          {() => (
+      {one && (
+        <Pop side="bottom" title="Colour" label={<Colors item={one} />}>
+          {(close) => (
             <>
-              {(one.parts.length > 1 ? one.parts : [null]).map((part) => (
-                <div key={part?.id ?? 'all'} className="line">
-                  {part && <span>{part.name}</span>}
-                  <span className="swatches">
-                    {filaments.map((f, i) => (
-                      <button
-                        key={i}
-                        type="button"
-                        className="swatch"
-                        style={{ background: f.color }}
-                        aria-label={`Filament ${i + 1}`}
-                        aria-pressed={slotOf(one, part ?? one.parts[0]) === i}
-                        onClick={() =>
-                          act(assignFilament({ object: one.id, part: part?.id, number: i + 1 }))
-                        }
-                      />
-                    ))}
+              {filaments.length > 1 && <Filaments item={one} />}
+              <div className="options">
+                <button type="button" onClick={() => act(startPainting({}).then(close))}>
+                  <span>
+                    {filaments.length > 1 ? 'Paint with a brush' : 'Paint a second colour'}
                   </span>
-                </div>
-              ))}
+                </button>
+                {one.parts.some((p) => p.paint.color?.length) && (
+                  <button
+                    type="button"
+                    onClick={() => act(clearPaint({ object: one.id }).then(close))}
+                  >
+                    <span>Remove all paint</span>
+                  </button>
+                )}
+              </div>
             </>
           )}
         </Pop>

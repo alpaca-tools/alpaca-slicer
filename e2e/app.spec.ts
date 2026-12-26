@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { expect } from '@playwright/test';
 import { strFromU8, unzipSync } from 'fflate';
-import { cube, open, run, sliced, start, table, test } from './helpers.ts';
+import { cube, open, run, sliced, start, still, table, test } from './helpers.ts';
 
 test('opens a file, slices it with threads and saves it for the printer', async ({ page }) => {
   await start(page);
@@ -38,6 +38,58 @@ test('a changed word changes the print', async ({ page }) => {
   expect(after.filament_g).toBeGreaterThan(before.filament_g);
   await page.keyboard.press('ControlOrMeta+z');
   await expect(page.getByRole('button', { name: 'no supports' })).toBeVisible();
+});
+
+test('paints with the mouse and prints in both colours', async ({ page }) => {
+  await start(page);
+  await open(page, cube());
+  await page.keyboard.press('p');
+  await expect(page.getByRole('toolbar', { name: 'Paint' })).toBeVisible();
+  const filaments = async () => (await run(page, 'get_project')).plates[0].objects[0].filaments;
+  // The cube stands in the middle of the view once it is still.
+  await still(page);
+  await page.mouse.move(600, 380);
+  await page.mouse.down();
+  await page.mouse.move(690, 370, { steps: 8 });
+  expect(await filaments()).toEqual([1]);
+  await page.mouse.up();
+  await expect.poll(filaments).toEqual([1, 2]);
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect.poll(filaments).toEqual([1]);
+  await page.keyboard.press('ControlOrMeta+Shift+z');
+  const result = await run(page, 'slice');
+  expect(result.per_filament).toHaveLength(2);
+  expect(result.filament_changes.count).toBeGreaterThan(1);
+  await expect(page.getByText(/filament changes/)).toBeVisible();
+});
+
+test('goes on in another colour from a layer up, and pauses', async ({ page }) => {
+  await start(page);
+  await open(page, cube());
+  await page.getByRole('radio', { name: 'Layers' }).click();
+  await expect(page.getByText('100 of 100')).toBeVisible();
+  await run(page, 'show_layers', { layer: 51 });
+  await page.getByRole('button', { name: '10.20 mm' }).click();
+  await page.getByRole('button', { name: 'Another colour' }).click();
+  await expect(page.getByRole('button', { name: /filament 2/ })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await run(page, 'show_layers', { layer: 76 });
+  await page.getByRole('button', { name: '15.20 mm' }).click();
+  await page.getByRole('switch', { name: /Pause here/ }).click();
+  await sliced(page);
+  await expect(page.getByText(/Pauses at 15 mm/)).toBeVisible();
+  expect((await run(page, 'get_project')).plates[0].layer_events).toEqual([
+    { layer: 51, height_mm: 10, action: 'filament', filament: 2 },
+    { layer: 76, height_mm: 15, action: 'pause' },
+  ]);
+
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Save for printer' }).click();
+  const parts = unzipSync(new Uint8Array(readFileSync(await (await download).path())));
+  const layers = strFromU8(parts['Metadata/plate_1.gcode']).split('; CHANGE_LAYER\n');
+  const having = (what: RegExp) => layers.flatMap((l, i) => (what.test(l) ? [i] : []));
+  expect(having(/^T1$/m)).toEqual([51]);
+  expect(having(/^M400 U1/m)).toEqual([76]);
 });
 
 test('starts and slices offline on the second visit', async ({ page, context }) => {
@@ -92,7 +144,8 @@ test('shows a change at once and the exact result afterwards', async ({ page }) 
   release();
   await sliced(page);
   await expect(page.getByText(/Quick preview/)).toBeHidden();
-  await expect(page.getByRole('button', { name: 'Support', exact: true })).toBeVisible();
+  // The exact one also knows how long it takes.
+  await expect(page.getByRole('button', { name: /^Support .* min$/ })).toBeVisible();
 });
 
 test('offers its commands to agents', async ({ page }) => {

@@ -4,14 +4,17 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import { layFlat, movePrimeTower, placeObject, selectObjects } from '../commands/objects.ts';
 import { act } from '../commands/registry.ts';
-import { shownPreview } from '../engine/preview.ts';
+import { colorByOf, shownPreview } from '../engine/preview.ts';
 import { type Bed, bedOf } from '../project/import.ts';
 import { itemBox, matrixOf } from '../project/meshes.ts';
 import { app, itemsOn, type State, set, settle, useApp } from '../project/store.ts';
 import type { Item, Quat, Vec3 } from '../project/types.ts';
+import { configOf } from '../settings/edit.ts';
 import { BedView } from './bed.ts';
 import { colorizer } from './colors.ts';
-import { addLights, colorOf, geometryOf, materialFor } from './model.ts';
+import { addLights, bandsOf, colorOf, inksOf, type Look } from './model.ts';
+import { Painter } from './painter.ts';
+import { PartView } from './part.ts';
 import { ToolpathView } from './toolpath.ts';
 import { TowerView } from './tower.ts';
 
@@ -29,10 +32,12 @@ const DIRECTIONS: Record<View, Vec3> = {
 interface Shown {
   item: Item;
   group: THREE.Group;
+  parts: Map<string, PartView>;
   key: string;
 }
 
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
+const night = matchMedia('(prefers-color-scheme: dark)');
 
 export class Viewer {
   readonly renderer: THREE.WebGLRenderer;
@@ -62,6 +67,8 @@ export class Viewer {
       depthTest: false,
     }),
   );
+  private painter = new Painter(this);
+  private stroking = false;
   private ray = new THREE.Raycaster();
   private dirty = true;
   private frame = 0;
@@ -105,6 +112,7 @@ export class Viewer {
       this.paths.object,
       this.brackets,
       this.spot,
+      this.painter.object,
       this.pivot,
     );
 
@@ -143,11 +151,19 @@ export class Viewer {
     on('pointermove', (e) => this.move(e));
     on('pointerup', (e) => this.up(e));
     on('pointercancel', () => this.cancelDrag());
-    on('dblclick', () => this.lookAt());
+    on('pointerleave', () => this.leave());
+    on('dblclick', () => app().tool !== 'paint' && this.lookAt());
     const resize = new ResizeObserver(() => this.resize());
     resize.observe(canvas);
+    const dusk = () => {
+      this.bed.setNight(night.matches);
+      this.invalidate();
+    };
+    dusk();
+    night.addEventListener('change', dusk);
     this.stop.push(
       () => resize.disconnect(),
+      () => night.removeEventListener('change', dusk),
       useApp.subscribe((s, b) => this.sync(s, b)),
     );
     this.resize();
@@ -228,6 +244,8 @@ export class Viewer {
       s.project !== before.project ||
       s.plate !== before.plate ||
       s.mode !== before.mode ||
+      s.tool !== before.tool ||
+      s.paint.layer !== before.paint.layer ||
       s.results !== before.results ||
       s.live !== before.live
     )
@@ -253,45 +271,56 @@ export class Viewer {
   private syncModels(s: State) {
     this.models.visible = !(s.mode === 'preview' && shownPreview(s));
     const ghost = s.mode === 'preview';
+    const layer = s.tool === 'paint' ? s.paint.layer : 'color';
+    const inks = inksOf(s.project, layer);
+    const filaments = s.project.filaments.map((f) => f.color).join();
+    const { schema, catalog } = s;
+    const bands =
+      schema && catalog ? bandsOf(s.project, s.plate, configOf(schema, catalog, s.project)) : '';
     const gone = new Set(this.shown.keys());
     for (const item of itemsOn(s.project, s.plate)) {
       gone.delete(item.id);
-      const state = ghost
+      const look: Look = ghost
         ? 'ghost'
         : !item.printable
           ? 'skipped'
           : this.outside(item)
             ? 'outside'
             : '';
-      const colors = item.parts.map((p) => colorOf(s.project, item, p)).join();
-      const key = `${state}|${colors}`;
+      const key = `${look}|${layer}|${filaments}${bands}`;
       const old = this.shown.get(item.id);
       if (old && old.item === item && old.key === key) continue;
       const group = old?.group ?? new THREE.Group();
+      const parts = old?.parts ?? new Map<string, PartView>();
       if (!old) {
         group.matrixAutoUpdate = false;
         group.userData.id = item.id;
         this.models.add(group);
       }
-      if (!old || old.item.parts !== item.parts || old.key !== key) {
-        group.clear();
-        for (const part of item.parts) {
-          const mesh = new THREE.Mesh(
-            geometryOf(part.mesh),
-            materialFor(colorOf(s.project, item, part), part.type, state),
-          );
-          mesh.matrixAutoUpdate = false;
-          mesh.matrix.fromArray(part.matrix);
-          mesh.renderOrder = part.type === 'part' ? 0 : 1;
-          mesh.userData.part = part.id;
-          group.add(mesh);
+      const left = new Set(parts.keys());
+      for (const part of item.parts) {
+        left.delete(part.id);
+        let view = parts.get(part.id);
+        if (view?.mesh !== part.mesh) {
+          view?.dispose();
+          view = new PartView(part);
+          parts.set(part.id, view);
+          group.add(view.object);
         }
+        const coat = this.painter.coatOf(part, layer);
+        view.show(part, colorOf(s.project, item, part) + bands, look, coat, inks);
+      }
+      for (const id of left) {
+        parts.get(id)!.dispose();
+        parts.delete(id);
       }
       this.place(group, item);
-      this.shown.set(item.id, { item, group, key });
+      this.shown.set(item.id, { item, group, parts, key });
     }
     for (const id of gone) {
-      this.models.remove(this.shown.get(id)!.group);
+      const { group, parts } = this.shown.get(id)!;
+      for (const view of parts.values()) view.dispose();
+      this.models.remove(group);
       this.shown.delete(id);
     }
   }
@@ -316,7 +345,7 @@ export class Viewer {
     this.paths.object.visible = !!preview;
     if (!preview) return;
     const filaments = s.project.filaments.map((f) => f.color);
-    this.paths.setColors(colorizer(preview, s.colorBy, filaments));
+    this.paths.setColors(colorizer(preview, colorByOf(s, preview), filaments));
     if (changed || !before || s.layers !== before.layers || s.progress !== before.progress)
       this.paths.setRange(s.layers.from, s.layers.to, s.progress, this.camera.position.z < 0);
   }
@@ -326,7 +355,13 @@ export class Viewer {
       s.mode === 'prepare'
         ? s.project.items.filter((i) => s.selection.includes(i.id) && i.plate === s.plate)
         : [];
-    this.brackets.visible = items.length > 0;
+    const painting = s.mode === 'prepare' && s.tool === 'paint';
+    this.canvas.style.cursor = painting ? 'crosshair' : '';
+    // With paint on the left button, the right one turns.
+    this.controls.mouseButtons.RIGHT = painting ? THREE.MOUSE.ROTATE : THREE.MOUSE.PAN;
+    this.controls.touches.TWO = painting ? THREE.TOUCH.DOLLY_ROTATE : THREE.TOUCH.DOLLY_PAN;
+    if (!painting) this.endStroke();
+    this.brackets.visible = items.length > 0 && !painting;
     if (items.length) this.drawBrackets(items);
     const one = items.length === 1 && s.tool === 'rotate' ? items[0] : null;
     if (one) {
@@ -362,6 +397,7 @@ export class Viewer {
   setInk(color: string) {
     this.brackets.material.color.set(color);
     this.spot.material.color.set(color);
+    this.painter.object.material.color.set(color);
     this.invalidate();
   }
 
@@ -452,6 +488,11 @@ export class Viewer {
     );
   }
 
+  partView = (item: string, part: string) => this.shown.get(item)?.parts.get(part);
+
+  pixel = (distance: number) =>
+    (2 * distance * Math.tan((this.camera.fov * Math.PI) / 360)) / (this.canvas.clientHeight || 1);
+
   /** The object under the pointer, with the point and the direction its surface faces there. */
   hit(e: { clientX: number; clientY: number }) {
     if (!this.models.visible) return null;
@@ -470,11 +511,35 @@ export class Viewer {
     };
   }
 
+  /** The first finger, as long as it moves or paints something. */
+  private finger: PointerEvent | null = null;
+
+  /** A second finger means the view, so the controls get to know the first one too. */
+  private handOver(): void {
+    const { finger } = this;
+    this.finger = null;
+    this.cancelDrag();
+    if (!finger) return;
+    const { pointerId, pointerType, clientX, clientY } = finger;
+    const same = { pointerId, pointerType, clientX, clientY, button: -1 };
+    this.canvas.dispatchEvent(new PointerEvent('pointerdown', same));
+  }
+
   private down(e: PointerEvent) {
     this.flight = null;
     if (e.button !== 0 || this.turn.axis) return;
+    if (this.finger && !e.isPrimary) return this.handOver();
+    if (e.pointerType === 'touch') this.finger = e;
     const s = app();
     if (s.mode !== 'prepare') return;
+    if (s.tool === 'paint') {
+      // Beside the object, or with the Alt key, the view turns as always.
+      if (e.altKey || !e.isPrimary || !this.painter.down(e)) return;
+      this.stroking = true;
+      this.controls.enabled = false;
+      this.canvas.setPointerCapture(e.pointerId);
+      return this.invalidate();
+    }
     const hit = this.hit(e);
     if (this.grabTower(e, hit?.point)) return;
     this.press = {
@@ -516,11 +581,17 @@ export class Viewer {
 
   private move(e: PointerEvent) {
     const s = app();
+    if (e.pointerId === this.finger?.pointerId) this.finger = e;
     if (this.towerDrag) {
       const { plane, from, by } = this.towerDrag;
       this.aimRay(e);
       const at = this.ray.ray.intersectPlane(plane, new THREE.Vector3());
       if (at) this.tower.move(by.copy(at).sub(from).x, by.y);
+      return this.invalidate();
+    }
+    if (s.tool === 'paint' && s.mode === 'prepare') {
+      if (e.buttons && this.controls.enabled) return;
+      this.painter.move(e);
       return this.invalidate();
     }
     if (s.tool === 'face' && s.mode === 'prepare') {
@@ -556,7 +627,24 @@ export class Viewer {
     position: [i.position[0] + by.x, i.position[1] + by.y, i.position[2]],
   });
 
+  private leave() {
+    if (!this.stroking) this.painter.cancel();
+    this.invalidate();
+  }
+
+  /** Keeps what was painted when the button is let go, else drops it. */
+  private endStroke(letGo?: PointerEvent) {
+    if (letGo) this.painter.up(letGo);
+    else this.painter.cancel();
+    if (this.stroking) this.controls.enabled = true;
+    this.stroking = false;
+    this.invalidate();
+  }
+
   private up(e: PointerEvent) {
+    if (e.pointerId === this.finger?.pointerId) this.finger = null;
+    if (this.stroking) return this.endStroke(e);
+    if (app().tool === 'paint' && app().mode === 'prepare') return;
     const { drag, press } = this;
     if (this.towerDrag) {
       const { by } = this.towerDrag;
@@ -599,6 +687,7 @@ export class Viewer {
   }
 
   private cancelDrag() {
+    if (this.stroking) this.endStroke();
     if (this.towerDrag) {
       this.towerDrag = null;
       this.tower.move(0, 0);

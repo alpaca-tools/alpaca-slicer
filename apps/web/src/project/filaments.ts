@@ -1,8 +1,40 @@
 /** Filaments are known by their number, so removing one changes everything that names a later one. */
 import { mapPaint, type Paint } from '@alpaca/formats';
+import type { Config } from '../engine/types.ts';
+import { coatOf, statesOf } from '../paint/coat.ts';
 import { isFilamentNumber } from '../settings/dialect.ts';
 import type { Choice } from '../settings/resolve.ts';
-import type { Item, Project } from './types.ts';
+import { num } from '../settings/values.ts';
+import type { Item, Part, Project } from './types.ts';
+
+/** The filament of a part, counted from 0. */
+export const slotOf = (item: Item, part: Part): number =>
+  Math.max(0, Number(part.settings.extruder || item.settings.extruder || 1) - 1);
+
+/** Settings that give some kinds of lines a filament of their own, whatever the object is printed in. */
+export const LINE_FILAMENTS = [
+  'outer_wall_filament_id',
+  'inner_wall_filament_id',
+  'sparse_infill_filament_id',
+  'internal_solid_filament_id',
+  'top_surface_filament_id',
+  'bottom_surface_filament_id',
+];
+
+/** The filaments that objects are printed in, counted from 1; those of supports are left out. */
+export function filamentsIn(items: Item[], config: Config = {}): number[] {
+  const found = new Set<number>();
+  for (const item of items) {
+    for (const p of item.parts) {
+      if (p.type === 'part' || (p.type === 'modifier' && p.settings.extruder))
+        found.add(slotOf(item, p) + 1);
+      if (p.type === 'part') for (const s of statesOf(coatOf(p.paint.color))) found.add(s);
+    }
+    for (const key of LINE_FILAMENTS) found.add(num(item.settings[key] ?? config[key]));
+  }
+  // 0 and nothing at all stand for the filament of the object.
+  return [...found].filter((n) => n > 0).sort((a, b) => a - b);
+}
 
 /** What used the removed filament goes back to the filament of its object, and an object to the first one. */
 export function withoutFilament(project: Project, number: number): Project {

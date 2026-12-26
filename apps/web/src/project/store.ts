@@ -20,10 +20,9 @@ export interface LiveNumbers {
   seconds: number;
   layers: number;
   height: number;
-  /** mm³ for each filament. */
+  /** mm³ for each filament, without what changes of filament take. */
   volume: number[];
-  /** Changes of filament. */
-  changes: number;
+  changes: import('../engine/changes.ts').Changes;
   /** Supports are among what is printed. */
   supports: boolean;
 }
@@ -65,7 +64,8 @@ export interface State {
   tool: Tool;
   paint: Paint;
   cut: { height: number; axis: 0 | 1 | 2; keep: 'both' | 'upper' | 'lower'; connectors: boolean };
-  colorBy: ColorBy;
+  /** What the colours of the layers show; null until someone chooses. */
+  colorBy: ColorBy | null;
   /** Shown layers, 0-based and inclusive; null is "to the end". */
   layers: { from: number; to: number | null };
   /** Share of the topmost layer's moves that are shown. */
@@ -109,7 +109,7 @@ export const useApp = create<State>(() => ({
   tool: null,
   paint: { layer: 'support', brush: 'circle', radius: 2, angle: 30, state: 1 },
   cut: { height: 0, axis: 2, keep: 'both', connectors: false },
-  colorBy: 'feature',
+  colorBy: null,
   layers: { from: 0, to: null },
   progress: 1,
   hidden: ['Travel'],

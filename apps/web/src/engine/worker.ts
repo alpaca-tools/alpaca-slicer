@@ -2,7 +2,7 @@
  * Hosts one engine and answers its requests one at a time. With threads there is one instance that stays,
  * because starting its thread pool takes a while; without, every slice gets a fresh one.
  */
-import { parseGcode, toolpathBuffers } from '@alpaca/formats';
+import { modelSeconds, parseGcode, toolpathBuffers } from '@alpaca/formats';
 import {
   arrange,
   checkVersion,
@@ -143,6 +143,13 @@ async function handle(q: Request): Promise<void> {
         return reply({ type: 'error', id: q.id, message, report, fatal: false });
       }
       const toolpath = parseGcode(gcode);
+      const { printTimeSec, usage } = report.stats!;
+      const { layers } = usage.seconds;
+      // The engine knows better than the paths: it has the acceleration, and what happens between lines.
+      if (layers.length === toolpath.layerSeconds.length) {
+        toolpath.layerSeconds.set(layers);
+        toolpath.layerSeconds[0] -= printTimeSec - (modelSeconds(gcode) ?? printTimeSec);
+      }
       reply({ type: 'slice', id: q.id, gcode, toolpath, report }, [
         gcode.buffer as ArrayBuffer,
         ...toolpathBuffers(toolpath),

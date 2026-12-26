@@ -7,6 +7,7 @@ import type {
   PlateGcode,
   SliceStats,
   Toolpath,
+  Usage,
 } from '@alpaca/formats';
 
 export type { PlateGcode, SliceInfo, SliceStats } from '@alpaca/formats';
@@ -46,7 +47,7 @@ export interface SliceReport {
   ok: boolean;
   error: string | null;
   warnings: Array<{ code: string; message: string }>;
-  stats: SliceStats | null;
+  stats: (SliceStats & { usage: Usage }) | null;
   timings?: { processMs: number; exportMs: number };
   threads?: number;
 }

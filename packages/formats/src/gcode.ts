@@ -23,10 +23,25 @@ for (const [alias, name] of [
 }
 const CUSTOM = feature('Custom');
 
+/** The kind of line that a slicer means by a name. */
+export const featureNamed = (name: string): number => NAMES.get(name.toLowerCase()) ?? CUSTOM;
+
 /** Longest chord error of a tessellated arc, in mm. */
 const ARC_TOLERANCE = 0.01;
 
 const decoder = new TextDecoder();
+
+/**
+ * Seconds for the model alone. Orca notes them in the header: "; model printing time: 1h 36m 11s; …".
+ * What is missing to the whole time is what the printer does before the first layer.
+ */
+export function modelSeconds(gcode: Uint8Array): number | null {
+  const head = new TextDecoder('latin1').decode(gcode.subarray(0, 4096));
+  const text = /model printing time: ([^;\n]+)/.exec(head)?.[1];
+  if (!text) return null;
+  const unit: Record<string, number> = { d: 86400, h: 3600, m: 60, s: 1 };
+  return [...text.matchAll(/(\d+)([dhms])/g)].reduce((t, m) => t + Number(m[1]) * unit[m[2]], 0);
+}
 
 export function parseGcode(bytes: Uint8Array): Toolpath {
   const out = new ToolpathBuilder(Math.max(1024, bytes.length >> 5));

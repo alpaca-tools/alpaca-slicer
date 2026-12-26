@@ -1,0 +1,215 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import type { Mat4 } from '@alpaca/formats';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { clearPaint, paintedAbove, paintObject } from '../src/commands/paint.ts';
+import { assignFilament, setFilament } from '../src/commands/settings.ts';
+import type { Schema } from '../src/engine/types.ts';
+import { addMesh } from '../src/project/meshes.ts';
+import { app, emptyProject, set, step } from '../src/project/store.ts';
+import type { Item, Part } from '../src/project/types.ts';
+import { Catalog } from '../src/settings/catalog.ts';
+import { wholeLayers } from '../src/settings/heights.ts';
+
+const pub = join(import.meta.dirname, '../public');
+const read = (path: string) => JSON.parse(readFileSync(join(pub, path), 'utf8'));
+const PLA = 'Bambu PLA Basic @BBL A1';
+
+const ONE: Mat4 = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+/** A cube of 10 mm; facets 0 and 1 are its underside, 2 and 3 the top. */
+const cube = addMesh({
+  positions: new Float32Array([-5, 5].flatMap((z) => [-5, -5, z, 5, -5, z, 5, 5, z, -5, 5, z])),
+  indices: new Uint32Array(
+    [
+      [0, 2, 1, 0, 3, 2],
+      [4, 5, 6, 4, 6, 7],
+      [0, 1, 5, 0, 5, 4],
+      [1, 2, 6, 1, 6, 5],
+      [2, 3, 7, 2, 7, 6],
+      [3, 0, 4, 3, 4, 7],
+    ].flat(),
+  ),
+});
+const part = (id: string, more: Partial<Part> = {}): Part => ({
+  id,
+  name: id,
+  type: 'part',
+  mesh: cube,
+  matrix: ONE,
+  settings: {},
+  paint: {},
+  ...more,
+});
+/** Stands on the plate, in the corner from 100 to 110 mm. */
+const item = (id: string, more: Partial<Item> = {}): Item => ({
+  id,
+  name: id,
+  plate: 'p1',
+  parts: [part(`${id}1`)],
+  position: [105, 105, 5],
+  rotation: [0, 0, 0, 1],
+  scale: [1, 1, 1],
+  settings: {},
+  printable: true,
+  ...more,
+});
+
+/** Written by `npm run engine`. */
+describe.skipIf(!existsSync(join(pub, 'engine/schema.json')))('commands', () => {
+  const schema: Schema = read('engine/schema.json');
+  const catalog = new Catalog(read('presets/bambu.json'), schema);
+  const start = (...items: Item[]) =>
+    set({
+      schema,
+      catalog,
+      selection: [],
+      plate: 'p1',
+      past: [],
+      future: [],
+      project: {
+        ...emptyProject(),
+        items,
+        printer: { preset: 'Bambu Lab A1 0.4 nozzle', changes: {} },
+        process: { preset: '0.20mm Standard @BBL A1', changes: {} },
+        filaments: ['#FFFFFF', '#FF0000', '#00FF00'].map((color) => ({
+          preset: PLA,
+          changes: {},
+          color,
+        })),
+      },
+    });
+  const paintOn = (i = 0, p = 0) => app().project.items[i].parts[p].paint.color;
+  beforeEach(() => start(item('cube')));
+
+  describe('paint_object', () => {
+    it('paints what faces a way, in one step that can be undone', async () => {
+      const r = await paintObject({ filament: 2, facing: 'up' });
+      expect(r).toEqual({
+        object: 'cube',
+        surface: [
+          { filament: 1, mm2: 500, share: '83.3 %' },
+          { filament: 2, mm2: 100, share: '16.7 %' },
+        ],
+      });
+      expect(paintOn()).toEqual([
+        [2, '8'],
+        [3, '8'],
+      ]);
+      expect(step(true)).toBe('Paint');
+      expect(paintOn()).toBeUndefined();
+    });
+
+    it('measures heights, boxes and lines on the plate', async () => {
+      const share = async (input: Parameters<typeof paintObject>[0]) => {
+        start(item('cube'));
+        const { surface } = await paintObject(input);
+        return surface.find((s) => s.filament === 2)?.mm2;
+      };
+      expect(await share({ filament: 2, from_height: 4, to_height: 6 })).toBeCloseTo(80, -1);
+      const box = { min: [100, 100, 9.9], max: [105, 105, 10.1] };
+      expect(await share({ filament: 2, box, facing: 'up' })).toBeCloseTo(25, -0.5);
+      const line = {
+        points: [
+          [100, 105, 10],
+          [110, 105, 10],
+        ],
+        width: 2,
+      };
+      expect(await share({ filament: 2, line, facing: 'up' })).toBeCloseTo(20, -0.5);
+      // Up to its edges a side of a cube is one surface.
+      expect(await share({ filament: 2, surface_at: [110, 103, 4] })).toBeCloseTo(100, 6);
+      expect(await share({ filament: 2, surface_at: [110, 103, 4], edge_angle: 90 })).toBeCloseTo(
+        600,
+        6,
+      );
+    });
+
+    it('takes the paint off with 0, and with the filament of the object', async () => {
+      await paintObject({ filament: 2 });
+      expect(paintOn()).toHaveLength(12);
+      await paintObject({ filament: 0, facing: 'up' });
+      expect(paintOn()).toHaveLength(10);
+      await paintObject({ filament: 1 });
+      expect(paintOn()).toBeUndefined();
+      const before = app().project;
+      expect(await paintObject({ filament: 1 })).toMatchObject({
+        note: expect.stringContaining('Nothing changed'),
+      });
+      expect(app().project).toBe(before);
+    });
+
+    it('knows that parts can have filaments of their own', async () => {
+      const parts = [part('a'), part('b', { settings: { extruder: '2' } })];
+      start(item('two', { parts }));
+      await paintObject({ filament: 2, facing: 'up' });
+      expect(paintOn(0, 0)).toHaveLength(2);
+      expect(paintOn(0, 1)).toBeUndefined();
+      await paintObject({ filament: 3, part: 'b' });
+      expect(paintOn(0, 0)).toHaveLength(2);
+      expect(paintOn(0, 1)).toHaveLength(12);
+      await clearPaint({});
+      expect([paintOn(0, 0), paintOn(0, 1)]).toEqual([undefined, undefined]);
+    });
+
+    it('says what is wrong', async () => {
+      await expect(paintObject({ filament: 4 })).rejects.toThrow('There are 3 filaments');
+      await expect(paintObject({ filament: 2, part: 'x' })).rejects.toThrow('has no part x');
+      await expect(paintObject({ filament: 2, colour: 'red' } as never)).rejects.toThrow('colour');
+      start(item('a'), item('b'));
+      await expect(paintObject({ filament: 2 })).rejects.toThrow('Say which object');
+    });
+  });
+
+  it('paints everything above a height', () => {
+    const above = paintedAbove(app().project.items[0], 5, 2);
+    const facets = above.parts[0].paint.color!.map(([facet]) => facet);
+    expect(facets).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    expect(paintedAbove(above, 0, 1).parts[0].paint).toEqual({});
+  });
+
+  it('finds the layers next to a stretch of height', () => {
+    const at = (from: number, to: number) =>
+      wholeLayers(app().project.items[0], from, to).map((z) => Number(z.toFixed(4)));
+    expect(at(1.02, 1.45)).toEqual([1, 1.4]);
+    expect(at(0.01, 0.02)).toEqual([0, 0.2]);
+    expect(at(2, 2)).toEqual([2, 2.2]);
+  });
+
+  describe('assign_filament', () => {
+    it('gives one to objects, and their parts follow', async () => {
+      const parts = [part('a', { settings: { extruder: '3' } }), part('b')];
+      start(item('one', { parts }), item('two'), item('three'));
+      expect(await assignFilament({ objects: ['one', 'two'], filament: 2 })).toEqual({
+        objects: ['one', 'two'],
+        filament: 2,
+        color: '#FF0000',
+      });
+      const { items } = app().project;
+      expect(items.map((i) => i.settings.extruder)).toEqual(['2', '2', undefined]);
+      expect(items[0].parts.map((p) => p.settings)).toEqual([{}, {}]);
+    });
+
+    it('gives one to a single part', async () => {
+      start(item('one', { parts: [part('a'), part('b')] }));
+      await assignFilament({ part: 'b', filament: 3 });
+      const [one] = app().project.items;
+      expect(one.settings).toEqual({});
+      expect(one.parts.map((p) => p.settings.extruder)).toEqual([undefined, '3']);
+      await expect(assignFilament({ part: 'c', filament: 3 })).rejects.toThrow('has no part c');
+      await expect(assignFilament({ filament: 4 })).rejects.toThrow('There are 3 filaments');
+    });
+  });
+
+  it('set_filament adds one, and changes the material or the colour', async () => {
+    await expect(setFilament({ number: 5 })).rejects.toThrow('add number 4 first');
+    await setFilament({ number: 4, preset: 'Bambu PETG HF', color: '#123456' });
+    const { filaments } = app().project;
+    expect(filaments).toHaveLength(4);
+    expect(filaments[3]).toMatchObject({ preset: 'Bambu PETG HF @BBL A1', color: '#123456' });
+    await setFilament({ number: 4, color: '#654321' });
+    expect(app().project.filaments[3]).toMatchObject({
+      preset: 'Bambu PETG HF @BBL A1',
+      color: '#654321',
+    });
+  });
+});

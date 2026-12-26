@@ -11,6 +11,7 @@ Other programs were running, with a load of 5 to 50, so the times are on the slo
 | Second visit until files can be opened | under 1 s | 0.43 to 0.57 s |
 | 3MF with 249,924 triangles until visible | under 0.5 s | 0.20 to 0.23 s |
 | Dragging the layer slider, 1.5 million moves | 60 fps | 60 fps |
+| Painting on 631,376 triangles | 60 fps | 60 fps |
 | Slicing a Gridfinity bin, 200 layers | | 2.2 s, then 0.7 to 0.9 s |
 | Slicing a cup in three filaments with tree supports, 593 layers | | 10.8 to 14.9 s |
 
@@ -68,6 +69,21 @@ The quick preview leaves some things to OrcaSlicer, and says so when a print has
 supports and colours, rafts, lightning infill and fuzzy skin. It shows walls of even width where OrcaSlicer
 would vary it (Arachne). Files for the printer never come from the quick preview.
 
+## Prints in several colours
+
+What the quick preview says at first, before the exact engine has sliced anything, against its result:
+
+| | Filament changes | Time | Filament |
+|---|---|---|---|
+| Benchy with a painted ring | 4, really 2 | +3.2 % | +6.1 % |
+| Benchy with all top sides painted | 127, really 121 | +4.0 % | +3.7 % |
+| Benchy with a painted corner | 50 | +0.7 % | −0.3 % |
+| Benchy in another colour from 30 mm up | 1 | −5.7 % | +0.7 % |
+| Bin with a painted rim | 10, really 9 | +1.3 % | +1.7 % |
+| Two boxes in two colours, one after the other | 1 | +8.6 % | −1.1 % |
+
+After the first exact result the estimates for the same plate are corrected by what it says.
+
 ## Compared with Bambu Studio 02.09.02.65
 
 The same project files, sliced with the settings stored in them:
@@ -78,6 +94,11 @@ The same project files, sliced with the settings stored in them:
 | Bin, Alpaca Slicer | 200 | 70.99 g (−0.2 %) | 1 h 46 min (+3.6 %) |
 | Cup, Bambu Studio | 593 | 311.0 g | |
 | Cup, Alpaca Slicer | 593 | 310.0 g (−0.3 %) | 13 h 13 min |
+| Painted Benchy, Bambu Studio | 240 | 14.73 + 1.81 g | 1 h 0 min |
+| Painted Benchy, Alpaca Slicer | 240 | 14.73 + 1.82 g | 1 h 6 min (+10 %) |
+
+The Benchy was painted here and saved as a project. Bambu Studio puts its three filament changes and its
+pause at the same heights.
 
 Known differences, which come from OrcaSlicer's engine:
 

@@ -1,11 +1,14 @@
 /** The pictures inside a sliced file: the printer's screen and Bambu Studio show them. */
 import type { PlateImages } from '@alpaca/formats';
 import * as THREE from 'three';
+import { coatOf } from '../paint/coat.ts';
 import { bedOf } from '../project/import.ts';
 import { itemBox } from '../project/meshes.ts';
 import { app } from '../project/store.ts';
 import type { Project } from '../project/types.ts';
-import { addLights, colorOf, geometryOf, materialFor, partMatrix } from './model.ts';
+import { configOf } from '../settings/edit.ts';
+import { addLights, bandsOf, colorOf, inksOf, partMatrix } from './model.ts';
+import { PartView } from './part.ts';
 
 const SIZE = 512;
 
@@ -48,20 +51,21 @@ async function draw(
   renderer.setClearColor(0, 0);
   const scene = new THREE.Scene();
   const box = new THREE.Box3();
-  const meshes: Array<{ mesh: THREE.Mesh; id: number }> = [];
+  const views: Array<{ view: PartView; id: number }> = [];
+  const inks = inksOf(project, 'color');
+  const { schema, catalog } = app();
+  const bands = bandsOf(project, plate, configOf(schema!, catalog!, project));
   items.forEach((item, i) => {
     const b = itemBox(item);
     box.expandByPoint(new THREE.Vector3(...b.min)).expandByPoint(new THREE.Vector3(...b.max));
     for (const part of item.parts) {
       if (part.type !== 'part') continue;
-      const mesh = new THREE.Mesh(
-        geometryOf(part.mesh),
-        materialFor(colorOf(project, item, part), 'part', ''),
-      );
-      mesh.matrixAutoUpdate = false;
-      mesh.matrix.copy(partMatrix(item, part));
-      scene.add(mesh);
-      meshes.push({ mesh, id: ids.get(item.id) ?? i + 1 });
+      const view = new PartView(part);
+      const color = colorOf(project, item, part) + bands;
+      view.show(part, color, '', coatOf(part.paint.color), inks);
+      view.object.matrix.copy(partMatrix(item, part));
+      scene.add(view.object);
+      views.push({ view, id: ids.get(item.id) ?? i + 1 });
     }
   });
   if (box.isEmpty()) box.set(new THREE.Vector3(), new THREE.Vector3(bed.width, bed.depth, 1));
@@ -100,22 +104,24 @@ async function draw(
     });
     flat.setSize(SIZE, SIZE, false);
     flat.setClearColor(0, 0);
-    for (const { mesh, id } of meshes) {
+    for (const { view, id } of views) {
       const color = new THREE.Color().setRGB(
         (id & 255) / 255,
         ((id >> 8) & 255) / 255,
         ((id >> 16) & 255) / 255,
         THREE.SRGBColorSpace,
       );
-      mesh.material = new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide });
+      view.paint([]);
+      view.object.material = new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide });
     }
     flat.render(scene, top);
     const pick = await png(flat.domElement);
-    for (const { mesh } of meshes) (mesh.material as THREE.Material).dispose();
+    for (const { view } of views) view.object.material.dispose();
     flat.dispose();
     flat.forceContextLoss();
     return { plate: picture, small, top: above, pick };
   } finally {
+    for (const { view } of views) view.dispose();
     renderer.dispose();
     renderer.forceContextLoss();
   }

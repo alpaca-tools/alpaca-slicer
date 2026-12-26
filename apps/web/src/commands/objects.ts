@@ -1,5 +1,5 @@
 import type { Mesh, ProjectFile } from '@alpaca/formats';
-import { splitBodies } from '@alpaca/formats';
+import { paintOn, splitBodies } from '@alpaca/formats';
 import { z } from 'zod';
 import { arrangeObjects, orientObject } from '../engine/client.ts';
 import { jobObject, plateConfig } from '../engine/job.ts';
@@ -625,14 +625,14 @@ export const splitObject = command({
       into === 'objects' && several
         ? item.parts.map((p) => ({ ...p, id: newId('t') }))
         : item.parts.flatMap((p) => {
-            const bodies = p.type === 'part' ? splitBodies(getMesh(p.mesh)) : [getMesh(p.mesh)];
+            const bodies = p.type === 'part' ? splitBodies(getMesh(p.mesh)) : [];
             if (bodies.length < 2) return [p];
-            return bodies.map((m, k) => ({
+            return bodies.map(({ mesh, facets }, k) => ({
               ...p,
               id: newId('t'),
               name: `${p.name} ${k + 1}`,
-              mesh: addMesh(m),
-              paint: {},
+              mesh: addMesh(mesh),
+              paint: paintOn(p.paint, facets),
             }));
           });
     if (pieces.length === item.parts.length && !(into === 'objects' && several))

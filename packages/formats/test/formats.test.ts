@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   boxOf,
   FEATURES,
+  paintOn,
   parseGcode,
   parseObj,
   parseStl,
@@ -29,7 +30,18 @@ describe('meshes', () => {
     const b = corners(box(5, 5, 5)).map((v) => v + 10);
     // The first body gets fewer triangles, so it comes last.
     const m = weld(Float32Array.from([...a.subarray(0, 9 * 6), ...b]));
-    expect(splitBodies(m).map((p) => p.indices.length / 3)).toEqual([12, 6]);
+    const bodies = splitBodies(m);
+    expect(bodies.map((p) => p.mesh.indices.length / 3)).toEqual([12, 6]);
+    expect([...bodies[1].facets]).toEqual([0, 1, 2, 3, 4, 5]);
+    const paint = {
+      color: [
+        [2, '8'],
+        [7, '4'],
+      ] as [number, string][],
+      seam: [[3, '4']] as [number, string][],
+    };
+    expect(paintOn(paint, bodies[0].facets)).toEqual({ color: [[1, '4']] });
+    expect(paintOn(paint, bodies[1].facets)).toEqual({ color: [[2, '8']], seam: [[3, '4']] });
   });
 });
 

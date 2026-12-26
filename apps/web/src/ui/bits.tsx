@@ -27,7 +27,7 @@ interface PopProps {
   className?: string;
   title?: string;
   wide?: boolean;
-  side?: 'top' | 'bottom';
+  side?: 'top' | 'bottom' | 'left';
   children: (close: () => void) => ReactNode;
 }
 
@@ -49,7 +49,14 @@ export function Pop({ label, className = '', title, wide, side = 'top', children
       const { offsetWidth: w, offsetHeight: h } = p;
       const gap = 10;
       const edge = 12;
-      const x = Math.min(Math.max(edge, r.left - 14), innerWidth - w - edge);
+      const inside = (v: number, size: number, all: number) =>
+        Math.max(edge, Math.min(v, all - size - edge));
+      if (side === 'left' && r.left - gap - w >= edge) {
+        p.style.left = `${r.left - gap - w}px`;
+        p.style.top = `${inside(r.top - 14, h, innerHeight)}px`;
+        return;
+      }
+      const x = inside(r.left - 14, w, innerWidth);
       // Above the whole sentence, so that it stays readable.
       const line = b.closest('.sentence')?.getBoundingClientRect().top ?? r.top;
       const above = line - gap - h;

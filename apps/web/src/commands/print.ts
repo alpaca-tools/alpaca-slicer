@@ -9,6 +9,7 @@ import { modelFile, projectFile } from '../project/export.ts';
 import { app, commit, itemsOn, notify, type PlateResult, set } from '../project/store.ts';
 import type { Plate } from '../project/types.ts';
 import { changedSettings, configOf, labelOf, spoken, valueAt } from '../settings/edit.ts';
+import { describeEvents } from './layers.ts';
 import { command } from './registry.ts';
 import { describeItem, loaded, round } from './shared.ts';
 
@@ -35,10 +36,27 @@ const describe = (r: Summary) => ({
   filament_m: round(r.metres),
   ...(r.cost ? { filament_cost: round(r.cost) } : {}),
   ...(r.perFilament.length > 1
+    ? { per_filament: r.perFilament.map((f) => ({ number: f.slot + 1, g: round(f.grams) })) }
+    : {}),
+  ...(r.changes.count
     ? {
-        per_filament: r.perFilament.map((f) => ({ number: f.slot + 1, g: round(f.grams) })),
-        wasted_g: round(r.wasteGrams),
-        filament_changes: r.changes,
+        filament_changes: {
+          count: r.changes.count,
+          time: duration(r.changes.seconds),
+          seconds: Math.round(r.changes.seconds),
+          purged_g: round(r.changes.purgedGrams),
+          prime_tower_g: round(r.changes.towerGrams),
+        },
+      }
+    : {}),
+  ...(r.kinds.size
+    ? {
+        seconds_by_line_type: Object.fromEntries(
+          [...r.kinds]
+            .filter(([, seconds]) => seconds >= 1)
+            .sort((a, b) => b[1] - a[1])
+            .map(([name, seconds]) => [name, Math.round(seconds)]),
+        ),
       }
     : {}),
   layers: r.layers,
@@ -115,6 +133,7 @@ export const getProject = command({
         number: i + 1,
         ...(p.name ? { name: p.name } : {}),
         objects: itemsOn(project, p.id).map(describeItem),
+        ...(p.events.length ? { layer_events: describeEvents(p.id) } : {}),
         ...(s.towers[p.id]
           ? { prime_tower: { corner_mm: s.towers[p.id]!.position, fits: s.towers[p.id]!.fits } }
           : {}),

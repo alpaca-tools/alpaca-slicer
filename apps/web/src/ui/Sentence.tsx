@@ -157,7 +157,7 @@ function FilamentEditor({ slot }: { slot: number }) {
             text: `${p.name} ${p.type}`,
           })),
         ]}
-        onChange={(id) => act(setFilament({ number: slot + 1, filament: id }))}
+        onChange={(id) => act(setFilament({ number: slot + 1, preset: id }))}
       />
       <details>
         <summary>Temperatures and flow</summary>

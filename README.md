@@ -36,7 +36,9 @@ works offline.
   and the settings of their designer.
 - Prints on Bambu Lab printers. The profiles are the ones OrcaSlicer comes with.
 - Moves, turns, scales and arranges models, lays them on a face, or finds the side that prints best.
-- Prints in several filaments, with prime tower and purge volumes, and tells you how much of it is waste.
+- Paints models in several colours, or goes on in another one from a layer up. The time and the filament that
+  the changes cost are there before you print.
+- Pauses at a layer, for magnets or nuts.
 - Shows every layer by line type, speed, layer time, filament, height or width.
 - Saves `.gcode.3mf` for the printer, plain G-code, or the project as 3MF.
 
@@ -50,6 +52,8 @@ Everything you can click is also a command, and agents get the same ones. In a b
 alpaca.commands();
 await alpaca.run('add_shape', { shape: 'box', size_mm: [20, 20, 20] });
 await alpaca.run('change_settings', { settings: { wall_loops: 3 } });
+await alpaca.run('set_filament', { number: 2, color: '#d22630' });
+await alpaca.run('paint_object', { filament: 2, facing: 'up' });
 await alpaca.run('slice');
 ```
 

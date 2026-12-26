@@ -105,21 +105,19 @@ export function joinMeshes(list: Array<{ mesh: Mesh; matrix: Mat4 }>): Mesh {
 const scratchF = new Float32Array(3);
 const scratchU = new Uint32Array(scratchF.buffer);
 
-/** Joins corners with identical coordinates (an STL repeats every corner) and drops collapsed triangles. */
-export function weld(corners: Float32Array): Mesh {
-  const count = corners.length / 3;
+/** For each point the first one with the same coordinates. */
+export function firstAt(points: Float32Array): Uint32Array {
+  const count = points.length / 3;
   let bits = 4;
   while (1 << bits < count * 1.5) bits++;
   const mask = (1 << bits) - 1;
   const table = new Int32Array(1 << bits).fill(-1);
-  const positions = new Float32Array(corners.length);
-  const remap = new Uint32Array(count);
-  let unique = 0;
+  const first = new Uint32Array(count);
   for (let i = 0; i < count; i++) {
     // + 0 turns -0 into 0, so both hash alike.
-    const x = corners[i * 3] + 0;
-    const y = corners[i * 3 + 1] + 0;
-    const z = corners[i * 3 + 2] + 0;
+    const x = points[i * 3] + 0;
+    const y = points[i * 3 + 1] + 0;
+    const z = points[i * 3 + 2] + 0;
     scratchF[0] = x;
     scratchF[1] = y;
     scratchF[2] = z;
@@ -131,19 +129,33 @@ export function weld(corners: Float32Array): Mesh {
     for (;;) {
       const at = table[slot];
       if (at < 0) {
-        table[slot] = unique;
-        positions[unique * 3] = x;
-        positions[unique * 3 + 1] = y;
-        positions[unique * 3 + 2] = z;
-        remap[i] = unique++;
+        table[slot] = first[i] = i;
         break;
       }
-      if (positions[at * 3] === x && positions[at * 3 + 1] === y && positions[at * 3 + 2] === z) {
-        remap[i] = at;
+      if (points[at * 3] === x && points[at * 3 + 1] === y && points[at * 3 + 2] === z) {
+        first[i] = at;
         break;
       }
       slot = (slot + 1) & mask;
     }
+  }
+  return first;
+}
+
+/** Joins corners with identical coordinates (an STL repeats every corner) and drops collapsed triangles. */
+export function weld(corners: Float32Array): Mesh {
+  const count = corners.length / 3;
+  const remap = firstAt(corners);
+  const positions = new Float32Array(corners.length);
+  let unique = 0;
+  for (let i = 0; i < count; i++) {
+    if (remap[i] !== i) {
+      // The first one has its new number already.
+      remap[i] = remap[remap[i]];
+      continue;
+    }
+    positions.set(corners.subarray(i * 3, i * 3 + 3), unique * 3);
+    remap[i] = unique++;
   }
   const indices = new Uint32Array(count);
   let n = 0;
@@ -159,8 +171,14 @@ export function weld(corners: Float32Array): Mesh {
   return { positions: positions.slice(0, unique * 3), indices: indices.slice(0, n) };
 }
 
+export interface Body {
+  mesh: Mesh;
+  /** Which of the facets of the whole mesh these are. */
+  facets: Uint32Array;
+}
+
 /** Splits a mesh into its connected bodies, largest first. */
-export function splitBodies(mesh: Mesh): Mesh[] {
+export function splitBodies(mesh: Mesh): Body[] {
   const { positions, indices } = mesh;
   const parent = new Uint32Array(positions.length / 3);
   for (let i = 0; i < parent.length; i++) parent[i] = i;
@@ -201,6 +219,9 @@ export function splitBodies(mesh: Mesh): Mesh[] {
           idx[n++] = remap[v];
         }
       }
-      return { positions: new Float32Array(pos), indices: idx };
+      return {
+        mesh: { positions: new Float32Array(pos), indices: idx },
+        facets: Uint32Array.from(triangles, (t) => t / 3),
+      };
     });
 }

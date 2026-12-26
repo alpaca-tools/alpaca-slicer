@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { Schema } from '../engine/types.ts';
+import { filamentsIn } from '../project/filaments.ts';
 import { itemBox, sizeOf } from '../project/meshes.ts';
 import { app, itemsOn, type State } from '../project/store.ts';
 import type { Item } from '../project/types.ts';
@@ -63,6 +64,7 @@ export function describeItem(item: Item) {
     center_mm: [0, 1].map((i) => round((box.min[i] + box.max[i]) / 2)),
     bottom_mm: round(box.min[2]),
     printable: item.printable,
+    ...(app().project.filaments.length > 1 ? { filaments: filamentsIn([item]) } : {}),
     ...(item.parts.length > 1 || item.parts[0].type !== 'part'
       ? {
           parts: item.parts.map((p) => ({

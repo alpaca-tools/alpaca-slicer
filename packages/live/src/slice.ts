@@ -273,9 +273,11 @@ export class Slicer {
     const limits = limitsOf(config);
     const tools = Math.max(1, (config.filament_diameter as string[] | undefined)?.length ?? 1);
     const cools = !support && on(config, 'slow_down_for_layer_cooling');
+    // Objects that are printed one after the other each have to cool on their own.
+    const single = config.print_sequence === 'by object';
     const to = from + layers.length;
     const mark = [
-      nameOf([limits, tools, cools, COOLING.map((k) => config[k])]),
+      nameOf([limits, tools, cools, single, COOLING.map((k) => config[k])]),
       ...layers.flatMap((sheets, n) => [
         stack.z[from + n],
         ...sheets.flatMap((s) => [numberOf(s.strokes), nameOf([s.at, s.haste])]),
@@ -293,73 +295,81 @@ export class Slicer {
     let last = 0;
     for (let l = from; l < to; l++) {
       const z = stack.z[l];
-      const sheets = layers[l - from];
-      const used = [...new Set(sheets.flatMap((s) => s.strokes.map((k) => k.pen.tool)))].sort(
-        (a, b) => a - b,
-      );
-      const start = used.indexOf(last);
-      if (start > 0) used.unshift(...used.splice(start, 1));
-      moves.clear();
-      pens.length = 0;
-      const index = new Map<Pen, number>();
-      let far = 0;
-      for (const tool of used)
-        for (const sheet of sheets) {
-          const strokes =
-            used.length > 1 ? sheet.strokes.filter((s) => s.pen.tool === tool) : sheet.strokes;
-          if (!strokes.length) continue;
-          for (const [dx, dy] of sheet.at)
-            for (const { points: p, pen } of strokes) {
-              let k = index.get(pen);
-              if (k === undefined) {
-                k = pens.push(pen) - 1;
-                index.set(pen, k);
-              }
-              const px = p[0] + dx;
-              const py = p[1] + dy;
-              if (Number.isNaN(x)) out.startAt(px, py, z);
-              else {
-                const way = Math.hypot(px - x, py - y);
-                if (way > 0.02) {
-                  moves.add(x, y, px, py, limits.travelSpeed, limits.travelAcceleration, 0, -1);
-                  if (way > limits.farTravel) far++;
-                }
-              }
-              x = px;
-              y = py;
-              const feed = pen.area / filament;
-              const acceleration = Math.min(pen.acceleration, limits.extruding);
-              let length = 0;
-              for (let i = 2; i < p.length; i += 2) {
-                const qx = p[i] + dx;
-                const qy = p[i + 1] + dy;
-                moves.add(x, y, qx, qy, pen.speed, acceleration, feed, k);
-                length += moves.length[moves.count - 1];
-                x = qx;
-                y = qy;
-              }
-              volume[(l - from) * tools + Math.min(tool, tools - 1)] += length * pen.area;
-            }
-          last = tool;
-        }
-      if (cools)
-        moves.cool(
-          num(config, 'slow_down_layer_time', 0, last),
-          num(config, 'slow_down_min_speed', 10, last) || 10,
-        );
+      const all = layers[l - from];
+      const rounds = single
+        ? all.flatMap((s) => (s.strokes.length ? s.at.map((at) => [{ ...s, at: [at] }]) : []))
+        : [all];
       out.beginLayer(z);
-      let tool = last;
-      for (let i = 0; i < moves.count; i++) {
-        const k = moves.pen[i];
-        if (k < 0) out.move(moves.x[i], moves.y[i], z, TRAVEL, tool, 0, 0, moves.speed[i]);
-        else {
-          const { kind, line } = pens[k];
-          tool = pens[k].tool;
-          out.move(moves.x[i], moves.y[i], z, kind, tool, line.width, line.height, moves.speed[i]);
+      let time = 0;
+      for (const sheets of rounds) {
+        const used = [...new Set(sheets.flatMap((s) => s.strokes.map((k) => k.pen.tool)))].sort(
+          (a, b) => a - b,
+        );
+        const start = used.indexOf(last);
+        if (start > 0) used.unshift(...used.splice(start, 1));
+        moves.clear();
+        pens.length = 0;
+        const index = new Map<Pen, number>();
+        let far = 0;
+        for (const tool of used)
+          for (const sheet of sheets) {
+            const strokes =
+              used.length > 1 ? sheet.strokes.filter((s) => s.pen.tool === tool) : sheet.strokes;
+            if (!strokes.length) continue;
+            for (const [dx, dy] of sheet.at)
+              for (const { points: p, pen } of strokes) {
+                let k = index.get(pen);
+                if (k === undefined) {
+                  k = pens.push(pen) - 1;
+                  index.set(pen, k);
+                }
+                const px = p[0] + dx;
+                const py = p[1] + dy;
+                if (Number.isNaN(x)) out.startAt(px, py, z);
+                else {
+                  const way = Math.hypot(px - x, py - y);
+                  if (way > 0.02) {
+                    moves.add(x, y, px, py, limits.travelSpeed, limits.travelAcceleration, 0, -1);
+                    if (way > limits.farTravel) far++;
+                  }
+                }
+                x = px;
+                y = py;
+                const feed = pen.area / filament;
+                const acceleration = Math.min(pen.acceleration, limits.extruding);
+                let length = 0;
+                for (let i = 2; i < p.length; i += 2) {
+                  const qx = p[i] + dx;
+                  const qy = p[i + 1] + dy;
+                  moves.add(x, y, qx, qy, pen.speed, acceleration, feed, k);
+                  length += moves.length[moves.count - 1];
+                  x = qx;
+                  y = qy;
+                }
+                volume[(l - from) * tools + Math.min(tool, tools - 1)] += length * pen.area;
+              }
+            last = tool;
+          }
+        if (cools)
+          moves.cool(
+            num(config, 'slow_down_layer_time', 0, last),
+            num(config, 'slow_down_min_speed', 10, last) || 10,
+          );
+        let tool = last;
+        for (let i = 0; i < moves.count; i++) {
+          const k = moves.pen[i];
+          const speed = moves.speed[i];
+          if (k < 0) out.move(moves.x[i], moves.y[i], z, TRAVEL, tool, 0, 0, speed);
+          else {
+            const { kind, line } = pens[k];
+            tool = pens[k].tool;
+            out.move(moves.x[i], moves.y[i], z, kind, tool, line.width, line.height, speed);
+          }
         }
+        const haste = Math.min(1, ...sheets.map((s) => s.haste));
+        time += (moves.time(limits) + far * limits.retraction) * haste;
       }
-      const haste = Math.min(1, ...sheets.map((s) => s.haste));
-      seconds.push((moves.time(limits) + far * limits.retraction) * haste);
+      seconds.push(time);
     }
     const path = out.done();
     path.layerSeconds = Float32Array.from(seconds);

@@ -11,6 +11,25 @@ export interface SliceStats {
   sliceInfo?: SliceInfo;
 }
 
+/** What time and filament go into. Every second is counted once. */
+export interface Usage {
+  seconds: {
+    /** By kind of line, named as in the G-code. */
+    roles: Record<string, number>;
+    travel: number;
+    retract: number;
+    /** Changing the filament or the nozzle, with purging and everything around it. */
+    change: number;
+    other: number;
+    /** The first one has everything that happens before it. */
+    layers: number[];
+  };
+  /** mm³ for each filament. What is missing to all that was used is in the prime tower. */
+  volumes: { model: number[]; support: number[]; flushed: number[] };
+  /** Changes of the filament in a nozzle. */
+  changes: number;
+}
+
 export interface SliceInfo {
   firstLayerTime: number;
   toolpathOutside: boolean;

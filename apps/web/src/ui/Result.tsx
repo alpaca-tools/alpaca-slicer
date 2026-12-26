@@ -1,18 +1,24 @@
 /** What the print will take, and what to do with it. */
 
+import { describeEvents } from '../commands/layers.ts';
+import { arrange } from '../commands/objects.ts';
 import { allowMixedTemperatures, exportFile, showLayers } from '../commands/print.ts';
 import { act } from '../commands/registry.ts';
 import { jobKey } from '../engine/job.ts';
 import { isFresh } from '../engine/preview.ts';
 import { duration, estimate, listed, summarize } from '../engine/result.ts';
+import { inTurn } from '../project/events.ts';
 import { itemsOn, useApp } from '../project/store.ts';
 import { num } from '../settings/values.ts';
 import { Pop } from './bits.tsx';
 import { shortFilament, useSetup } from './use.ts';
 
 const MIXED = /nozzle temperatures are incompatible/i;
+const CLOSE = /too close to others/i;
 
 const grams = (g: number) => (g < 10 ? g.toFixed(1) : Math.round(g).toString());
+
+const changesIn = (n: number) => (n === 1 ? 'one filament change' : `${n} filament changes`);
 
 export function Result() {
   const { project, config } = useSetup();
@@ -21,6 +27,7 @@ export function Result() {
   const job = useApp((s) => (s.job?.plate === s.plate ? s.job : null));
   const engine = useApp((s) => s.engine);
   const live = useApp((s) => s.live[s.plate]);
+  const mode = useApp((s) => s.mode);
   const empty = !itemsOn(project, plate).length;
   if (empty) return null;
   const fresh = isFresh(plate);
@@ -28,14 +35,22 @@ export function Result() {
   if (result?.error && !job && result.key === jobKey(project, plate)) {
     const { message } = result.error;
     const mixed = MIXED.test(message);
+    const close = CLOSE.test(message);
     return (
       <div className="result problem" role="alert">
         {mixed
           ? 'These filaments need different nozzle temperatures, so printing them together can clog the nozzle.'
-          : message}{' '}
+          : close
+            ? 'To print one object after the other, the print head needs more room between them.'
+            : message}{' '}
         {mixed && (
           <button type="button" className="word" onClick={() => act(allowMixedTemperatures({}))}>
             Print them together anyway
+          </button>
+        )}
+        {close && (
+          <button type="button" className="word" onClick={() => act(arrange({}))}>
+            Move them apart
           </button>
         )}
       </div>
@@ -56,6 +71,9 @@ export function Result() {
       </p>
     );
   const price = num(config.filament_cost);
+  const pauses = describeEvents(plate)
+    .filter((e) => e.action === 'pause' && !inTurn(config))
+    .map((e) => `${e.height_mm} mm`);
   return (
     <div className={`result${fresh || guess ? '' : ' stale'}`} aria-live="polite">
       Takes {guess && 'about '}
@@ -63,13 +81,21 @@ export function Result() {
         {(close) => (
           <>
             <dl>
-              <dt>Printing</dt>
-              <dd>{duration(s.seconds - s.prepareSeconds)}</dd>
-              <dt>Heating and levelling before</dt>
+              <dt>Heating and levelling</dt>
               <dd>{duration(s.prepareSeconds)}</dd>
+              <dt>Printing</dt>
+              <dd>{duration(s.seconds - s.prepareSeconds - s.changes.seconds)}</dd>
+              {s.changes.count > 0 && (
+                <>
+                  <dt>
+                    {s.changes.count} filament change{s.changes.count > 1 ? 's' : ''}
+                  </dt>
+                  <dd>{duration(s.changes.seconds)}</dd>
+                </>
+              )}
               <dt>Layers</dt>
               <dd>
-                {s.layers}, {s.height.toFixed(2)} mm high
+                {s.layers}, {Number(s.height.toFixed(2))} mm high
               </dd>
               <dt>Filament</dt>
               <dd>
@@ -88,35 +114,46 @@ export function Result() {
                     <dd>{f.grams.toFixed(1)} g</dd>
                   </div>
                 ))}
-              {s.wasteGrams > 0.05 && (
+              {s.changes.purgedGrams > 0.05 && (
                 <>
-                  <dt>Of that, waste from {s.changes} changes</dt>
-                  <dd>{s.wasteGrams.toFixed(1)} g</dd>
+                  <dt>Purged at changes</dt>
+                  <dd>{s.changes.purgedGrams.toFixed(1)} g</dd>
+                </>
+              )}
+              {s.changes.towerGrams > 0.05 && (
+                <>
+                  <dt>In the prime tower</dt>
+                  <dd>{s.changes.towerGrams.toFixed(1)} g</dd>
                 </>
               )}
               {price > 0 && (
                 <>
-                  <dt>Filament cost at {price} per kg</dt>
+                  <dt>Cost at {price} per kg</dt>
                   <dd>{s.cost.toFixed(2)}</dd>
                 </>
               )}
             </dl>
-            <button
-              type="button"
-              className="quiet"
-              onClick={() => {
-                act(showLayers({}));
-                close();
-              }}
-            >
-              Look at the layers
-            </button>
+            {mode === 'prepare' && (
+              <button
+                type="button"
+                className="quiet"
+                onClick={() => {
+                  act(showLayers({}));
+                  close();
+                }}
+              >
+                Look at the layers
+              </button>
+            )}
           </>
         )}
       </Pop>{' '}
-      and {grams(s.grams)} g{s.wasteGrams >= 0.5 ? `, ${grams(s.wasteGrams)} g of it waste` : ''}
+      and {grams(s.grams)} g
+      {s.changes.count > 0 &&
+        `, ${duration(s.changes.seconds)} and ${grams(s.changes.grams)} g of it for ${changesIn(s.changes.count)}`}
       {guess?.without.length ? `, not counting ${listed(guess.without)}` : ''}
       {job && !guess ? <span className="again"> (updating, {job.percent} %)</span> : '.'}
+      {pauses.length > 0 && ` Pauses at ${listed(pauses)}.`}
       {guess && engine === 'failed' && (
         <span className="warning">
           {' '}

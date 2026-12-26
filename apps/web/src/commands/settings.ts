@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { OptionDef } from '../engine/types.ts';
 import { withoutFilament } from '../project/filaments.ts';
-import { app, commit, notify } from '../project/store.ts';
+import { app, changeItems, commit, notify } from '../project/store.ts';
 import type { Project } from '../project/types.ts';
 import type { PresetKind } from '../settings/catalog.ts';
 import {
@@ -25,7 +25,7 @@ import { purgePair } from '../settings/resolve.ts';
 import { forgetPreset, savedPresets, savePreset } from '../settings/saved.ts';
 import { entryType, list, parseInput } from '../settings/values.ts';
 import { command } from './registry.ts';
-import { findItem, loaded } from './shared.ts';
+import { findItem, loaded, names, objectsInput, targets } from './shared.ts';
 
 function option(key: string): OptionDef {
   const { schema } = loaded();
@@ -369,14 +369,14 @@ export const setFilament = command({
     'Changes the preset or colour of a filament. A number one higher than the last adds a filament (up to 16), for prints in several colours or materials.',
   input: z.object({
     number: z.number().int().min(1).max(16).default(1),
-    filament: z
+    preset: z
       .string()
       .optional()
-      .describe('Preset, for example “Bambu PLA Basic” or “Generic PETG”'),
+      .describe('For example “Bambu PLA Basic” or “Generic PETG” (list_presets has them all)'),
     color: color.optional(),
   }),
   effect: 'modifies',
-  run({ number, filament, color }) {
+  run({ number, preset, color }) {
     const { catalog, project } = loaded();
     const i = number - 1;
     if (i > project.filaments.length)
@@ -390,7 +390,7 @@ export const setFilament = command({
       changes: {},
       color: nextColor(project.filaments.map((f) => f.color)),
     };
-    const found = filament ? findPreset('filament', filament, project.printer.preset) : null;
+    const found = preset ? findPreset('filament', preset, project.printer.preset) : null;
     const next = {
       ...base,
       ...(found && found.preset !== base.preset ? { ...found, base: undefined } : {}),
@@ -484,46 +484,45 @@ export const removeFilament = command({
 export const assignFilament = command({
   name: 'assign_filament',
   title: 'Assign filament',
-  description: 'Prints an object, or one part of it, with the filament of the given number.',
+  description:
+    'Prints whole objects, or one part of an object, with the filament of the given number. Paint on them stays.',
   input: z.object({
-    object: z.string().describe('Id or name of the object'),
-    part: z.string().optional().describe('Id of a part of the object'),
-    number: z.number().int().min(1),
+    objects: objectsInput,
+    part: z.string().optional().describe('Id of a part, when only this one should change'),
+    filament: z.number().int().min(1).describe('Number of the filament (set_filament adds one)'),
   }),
   effect: 'modifies',
-  run({ object, part, number }) {
+  run({ objects, part, filament }) {
     const { project } = app();
-    const item = findItem(object);
-    if (number > project.filaments.length)
+    const items = targets(objects);
+    if (filament > project.filaments.length)
       throw new Error(
         `There are ${project.filaments.length} filaments. Add one with set_filament.`,
       );
-    if (part && !item.parts.some((p) => p.id === part))
-      throw new Error(`“${item.name}” has no part ${part}.`);
-    const extruder = String(number);
-    commit('Assign filament', {
-      ...project,
-      items: project.items.map((i) =>
-        i.id !== item.id
-          ? i
-          : part
-            ? {
-                ...i,
-                parts: i.parts.map((p) =>
-                  p.id === part ? { ...p, settings: { ...p.settings, extruder } } : p,
-                ),
-              }
-            : {
-                ...i,
-                settings: { ...i.settings, extruder },
-                parts: i.parts.map((p) => {
-                  const { extruder: _, ...settings } = p.settings;
-                  return { ...p, settings };
-                }),
-              },
+    if (part && !items.some((i) => i.parts.some((p) => p.id === part)))
+      throw new Error(`${names(items)} has no part ${part}.`);
+    const extruder = String(filament);
+    commit(
+      'Assign filament',
+      changeItems(
+        project,
+        items.map((i) => i.id),
+        (i) => ({
+          ...i,
+          ...(part ? {} : { settings: { ...i.settings, extruder } }),
+          parts: i.parts.map((p) => {
+            if (part) return p.id === part ? { ...p, settings: { ...p.settings, extruder } } : p;
+            const { extruder: _, ...settings } = p.settings;
+            return { ...p, settings };
+          }),
+        }),
       ),
-    });
-    return { object: item.name, filament: number, color: project.filaments[number - 1].color };
+    );
+    return {
+      objects: items.map((i) => i.name),
+      filament,
+      color: project.filaments[filament - 1].color,
+    };
   },
 });
 

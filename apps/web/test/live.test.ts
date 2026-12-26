@@ -1,7 +1,8 @@
 import type { Mat4, Mesh, PartType, Toolpath } from '@alpaca/formats';
 import { describe, expect, it } from 'vitest';
+import { NONE } from '../src/engine/changes.ts';
 import { liveObject, onlyExact } from '../src/engine/live-job.ts';
-import { estimate, learn, listed } from '../src/engine/result.ts';
+import { estimate, learn, listed, summarize } from '../src/engine/result.ts';
 import type { Config, SliceResult } from '../src/engine/types.ts';
 import { addMesh } from '../src/project/meshes.ts';
 import type { LiveNumbers, LiveResult } from '../src/project/store.ts';
@@ -22,7 +23,7 @@ const live = (numbers: Partial<LiveNumbers>, missing: string[] = []): LiveResult
     layers: 200,
     height: 40,
     volume: [10000],
-    changes: 0,
+    changes: NONE,
     supports: false,
     ...numbers,
   },
@@ -30,7 +31,12 @@ const live = (numbers: Partial<LiveNumbers>, missing: string[] = []): LiveResult
   missing,
 });
 
-const exact = (grams: number, model: string, seconds: number): SliceResult => ({
+const exact = (
+  grams: number,
+  model: string,
+  seconds: number,
+  spent: { change?: number; tower?: number; flushed?: number[]; built?: number[] } = {},
+): SliceResult => ({
   gcode: new TextEncoder().encode(
     `; HEADER_BLOCK_START\n; model printing time: ${model}; total estimated time: 1h\n`,
   ),
@@ -46,7 +52,23 @@ const exact = (grams: number, model: string, seconds: number): SliceResult => ({
       filamentG: [grams],
       filamentMm: [4000],
       filamentCost: [0.25],
-    } as SliceResult['report']['stats'],
+      filamentCm3: [0, 1].map(
+        (t) => 5 + ((spent.flushed?.[t] ?? 0) + (spent.built?.[t] ?? 0)) / 1000,
+      ),
+      sliceInfo: { filamentChangeSequence: spent.change ? [0, 1, 0, 1, 0] : [0] },
+      usage: {
+        seconds: {
+          roles: { 'Outer wall': 600, 'Prime tower': spent.tower ?? 0 },
+          travel: 100,
+          retract: 10,
+          change: spent.change ?? 0,
+          other: 0,
+          layers: [],
+        },
+        volumes: { model: [5000, 5000], support: [0, 0], flushed: spent.flushed ?? [0, 0] },
+        changes: spent.change ? 4 : 0,
+      },
+    } as unknown as SliceResult['report']['stats'],
   },
 });
 
@@ -91,11 +113,66 @@ describe('the estimate from the live layers', () => {
   });
 
   it('counts each filament for itself', () => {
-    const e = estimate(live({ volume: [1000, 0, 3000], changes: 4 }), PLA, 'D', 'p1')!;
+    const e = estimate(live({ volume: [1000, 0, 3000] }), PLA, 'D', 'p1')!;
     expect(e.perFilament.map((f) => f.slot)).toEqual([0, 2]);
-    expect(e.changes).toBe(4);
-    expect(e.without).toEqual(['filament changes']);
+    expect(e.changes.count).toBe(0);
   });
+
+  const TOWER: Config = { ...PLA, enable_prime_tower: '1', nozzle_diameter: ['0.4'] };
+  const four = { count: 4, purged: [1000, 1000], tower: 10, built: [500, 500], paint: 'a' };
+
+  it('counts what changes of filament cost', () => {
+    const without = estimate(live({ volume: [5000, 5000] }), TOWER, 'E', 'p1')!;
+    const e = estimate(live({ volume: [5000, 5000], changes: four }), TOWER, 'E', 'p1')!;
+    expect(e.changes.count).toBe(4);
+    expect(e.changes.purgedGrams).toBeCloseTo(2.48, 6);
+    expect(e.changes.towerGrams).toBeCloseTo(1.24, 6);
+    expect(e.grams).toBeCloseTo(without.grams + 3.72, 6);
+    expect(e.seconds).toBeCloseTo(without.seconds + e.changes.seconds, 6);
+    expect(e.changes.towerSeconds).toBeCloseTo(24, 6);
+    expect(e.changes.seconds).toBeGreaterThan(e.changes.towerSeconds + 4 * 15);
+  });
+
+  it('learns what a change costs apart from what printing costs', () => {
+    const l = live({ volume: [5000, 5000], changes: four });
+    const result = exact(16.12, '1h 0m 0s', 4000, {
+      change: 400,
+      tower: 48,
+      flushed: [600, 600],
+      built: [400, 400],
+    });
+    learn(l, result, TOWER, 'F', 'p1');
+    const again = estimate(l, TOWER, 'F', 'p1')!;
+    expect(again.seconds).toBeCloseTo(4000, 6);
+    expect(again.grams).toBeCloseTo(16.12, 6);
+    expect(again.changes.purgedGrams).toBeCloseTo(1.488, 6);
+    expect(again.changes.towerGrams).toBeCloseTo(0.992, 6);
+    // Without any change the rest stays as it was.
+    const plain = estimate(live({ volume: [5000, 5000] }), TOWER, 'F', 'p1')!;
+    expect(plain.seconds).toBeCloseTo(4000 - 448, 6);
+    expect(plain.grams).toBeCloseTo(16.12 - 2.48, 6);
+  });
+});
+
+it('sums up what a slice spends on changes, and on each kind of line', () => {
+  const s = summarize(
+    exact(20, '1h 0m 0s', 4000, {
+      change: 400,
+      tower: 48,
+      flushed: [600, 0],
+      built: [0, 400],
+    }),
+    PLA,
+  );
+  expect(s.prepareSeconds).toBe(400);
+  expect(s.changes).toMatchObject({ count: 4, seconds: 448, towerSeconds: 48 });
+  expect(s.changes.purgedGrams).toBeCloseTo(0.744, 6);
+  expect(s.changes.towerGrams).toBeCloseTo(0.496, 6);
+  expect([...s.kinds]).toEqual([
+    ['Travel', 100],
+    ['Outer wall', 600],
+    ['Prime tower', 48],
+  ]);
 });
 
 it('lists names as people do', () => {

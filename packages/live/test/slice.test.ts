@@ -82,6 +82,37 @@ describe('a printed box', () => {
   });
 });
 
+describe('objects one after the other', () => {
+  const { objectOf, all } = trial();
+  const cube = objectOf([{ mesh: box(20, 20, 10) }]);
+  const two = {
+    ...cube,
+    at: [
+      [50, 50],
+      [150, 50],
+    ] as Array<[number, number]>,
+  };
+  const cooling = { slow_down_for_layer_cooling: ['1'], slow_down_layer_time: ['10'] };
+  const secondsOf = (config: Values, object: typeof cube) =>
+    all({ ...cooling, ...config }, object).reduce(
+      (sum, p) => sum + p.path.layerSeconds.reduce((a, b) => a + b, 0),
+      0,
+    );
+
+  it('have to cool on their own', () => {
+    const one = secondsOf({}, cube);
+    expect(secondsOf({}, two) / one).toBeLessThan(1.2);
+    const single = { print_sequence: 'by object' };
+    expect(secondsOf(single, two) / one).toBeCloseTo(2, 1);
+    expect(secondsOf(single, cube)).toBeCloseTo(one, 3);
+  });
+
+  it('need as much filament as together', () => {
+    const together = volumeOf(all({}, two));
+    expect(volumeOf(all({ print_sequence: 'by object' }, two))).toBeCloseTo(together, 6);
+  });
+});
+
 describe('parts of an object', () => {
   const { objectOf, all } = trial();
   const body = box(20, 20, 10);

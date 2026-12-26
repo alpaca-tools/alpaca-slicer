@@ -2,11 +2,12 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { z } from 'zod';
 import { openBytes, removePlate, showPlate, undo } from '../commands/objects.ts';
 import { act, command, commands, execute } from '../commands/registry.ts';
-import { itemsOn, set, useApp } from '../project/store.ts';
+import { app, itemsOn, set, useApp } from '../project/store.ts';
 import { mountViewer, unmountViewer, viewer } from '../viewer/viewer.ts';
 import { isMac, Keys, useKey } from './bits.tsx';
 import { LayerSlider, ViewSwitch } from './Layers.tsx';
 import { ObjectTools } from './ObjectTools.tsx';
+import { paintKey } from './PaintBar.tsx';
 import { Palette } from './Palette.tsx';
 import { Actions, Result } from './Result.tsx';
 import { Sentence } from './Sentence.tsx';
@@ -87,6 +88,7 @@ function hotkey(e: KeyboardEvent) {
     );
     return;
   }
+  if (!typing && app().tool === 'paint' && app().mode === 'prepare' && paintKey(e)) return;
   const name = [
     mod && 'mod',
     e.shiftKey && 'shift',

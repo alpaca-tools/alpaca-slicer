@@ -3,6 +3,7 @@
  * engine knows the size and the edge of the bed; keeping clear of the objects is done here.
  */
 import { paintStates } from '@alpaca/formats';
+import { LINE_FILAMENTS } from '../project/filaments.ts';
 import { bedOf } from '../project/import.ts';
 import { itemBox } from '../project/meshes.ts';
 import type { Project } from '../project/types.ts';
@@ -25,14 +26,6 @@ export interface Tower {
   fits: boolean;
 }
 
-const WHOLE_OBJECT = [
-  'outer_wall_filament_id',
-  'inner_wall_filament_id',
-  'sparse_infill_filament_id',
-  'internal_solid_filament_id',
-  'top_surface_filament_id',
-  'bottom_surface_filament_id',
-];
 const SUPPORT = ['support_filament', 'support_interface_filament'];
 
 /** The filaments that a plate prints with, starting at 1. */
@@ -53,7 +46,7 @@ export function filamentsOf(job: SliceJob): number[] {
       for (const [, code] of p.paint?.color ?? []) paintStates(code, states);
       for (const s of states) add(s);
     }
-    for (const key of WHOLE_OBJECT) add(own(key));
+    for (const key of LINE_FILAMENTS) add(own(key));
     if (own('enable_support') === '1' || Number(own('raft_layers')) > 0)
       for (const key of SUPPORT) add(own(key));
   }
