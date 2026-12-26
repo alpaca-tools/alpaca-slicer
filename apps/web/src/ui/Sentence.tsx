@@ -17,6 +17,8 @@ import {
 import { limitsFor } from '../engine/heights.ts';
 import { printed } from '../engine/job.ts';
 import { rangeOf } from '../engine/layers.ts';
+import { presetFor } from '../local/fit.ts';
+import { lookAtAll } from '../local/printers.ts';
 import { set, useApp } from '../project/store.ts';
 import type { Project } from '../project/types.ts';
 import { changedSettings, choiceLabel, labelOf, readable } from '../settings/edit.ts';
@@ -119,6 +121,50 @@ const COLORS = [
   '#F55A74',
 ];
 
+/** What the printers have loaded, for a quick pick. */
+function Loaded({ slot }: { slot: number }) {
+  const { catalog, project } = useSetup();
+  const local = useApp((s) => s.local);
+  useEffect(() => {
+    lookAtAll();
+  }, []);
+  const { preset } = project.printer;
+  const model = catalog.values('machine', preset).printer_model;
+  const f = project.filaments[slot];
+  return local?.printers
+    .filter((p) => p.model === model)
+    .map((p) => {
+      const state = local.states[p.name];
+      if (typeof state !== 'object' || !state.spools.length) return null;
+      return (
+        <div key={p.name} className="swatches" role="group" aria-label={`Loaded in ${p.name}`}>
+          <small>In {p.name}</small>
+          {state.spools.map((spool) => {
+            const own = presetFor(catalog, preset, spool);
+            // Support material has none. It shows as an empty ring.
+            const color = spool.color ?? '#FFFFFF';
+            const name = `${spool.name ?? spool.type}, ${spool.place}`;
+            return (
+              <button
+                key={spool.slot}
+                type="button"
+                className="swatch"
+                title={name}
+                aria-label={name}
+                aria-pressed={f.color === color && f.preset === own}
+                disabled={!own}
+                style={{ background: spool.color }}
+                onClick={() =>
+                  act(setFilament({ number: slot + 1, preset: own ?? undefined, color }))
+                }
+              />
+            );
+          })}
+        </div>
+      );
+    });
+}
+
 function FilamentEditor({ slot }: { slot: number }) {
   const { catalog, project, schema } = useSetup();
   const f = project.filaments[slot];
@@ -151,6 +197,7 @@ function FilamentEditor({ slot }: { slot: number }) {
           />
         ))}
       </div>
+      <Loaded slot={slot} />
       <Finder
         placeholder="Find a filament"
         value={f.preset}

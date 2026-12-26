@@ -129,4 +129,5 @@ if (existsSync(join(work, 'profiles'))) await writePresets(join(work, 'profiles'
 const schema = [join(engine, 'st/schema.json'), join(engine, 'mt/schema.json')].find(existsSync);
 if (schema) renameSync(schema, join(engine, 'schema.json'));
 rmSync(join(engine, 'mt/schema.json'), { force: true });
+writeFileSync(join(engine, 'tag'), from ? 'local' : lock.tag);
 console.log(`Engine ${lock.tag} (OrcaSlicer ${lock.orca}) is in place.`);

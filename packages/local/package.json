@@ -4,6 +4,15 @@
   "private": true,
   "license": "AGPL-3.0-or-later",
   "type": "module",
-  "exports": "./src/main.ts",
-  "dependencies": { "basic-ftp": "^6.2.6", "mqtt": "^5.17.0" }
+  "exports": {
+    ".": "./src/main.ts",
+    "./types": "./src/types.ts"
+  },
+  "dependencies": {
+    "basic-ftp": "^6.2.6",
+    "mqtt": "^5.17.0"
+  },
+  "devDependencies": {
+    "mqtt-packet": "^9.0.2"
+  }
 }

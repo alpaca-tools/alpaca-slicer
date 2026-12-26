@@ -230,7 +230,7 @@ export const paintObject = command({
     const { project } = loaded();
     if (filament > project.filaments.length)
       throw new Error(
-        `There ${project.filaments.length === 1 ? 'is 1 filament' : `are ${project.filaments.length} filaments`}. Add another one with set_filament first.`,
+        `The last filament is number ${project.filaments.length}. Add another one with set_filament first.`,
       );
     const item = oneItem(w.object);
     const own = (p: Part) => (filament === slotOf(item, p) + 1 ? 0 : filament);

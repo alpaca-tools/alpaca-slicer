@@ -299,6 +299,8 @@ test('offers its commands to agents', async ({ page }) => {
   expect(names).toEqual(
     expect.arrayContaining(['slicer_open_model', 'slicer_change_settings', 'slicer_slice']),
   );
+  // Those need the server that runs on the user's own computer.
+  expect(names.filter((n) => /printers$|_to_printer|_print$|studio/.test(n))).toEqual([]);
   const call = (name: string, input: unknown = {}) =>
     page.evaluate(
       async ([n, i]) => {

@@ -239,7 +239,7 @@ describe.skipIf(!existsSync(join(pub, 'engine/schema.json')))('commands', () => 
     });
 
     it('says what is wrong', async () => {
-      await expect(paintObject({ filament: 4 })).rejects.toThrow('There are 3 filaments');
+      await expect(paintObject({ filament: 4 })).rejects.toThrow('The last filament is number 3');
       await expect(paintObject({ filament: 2, part: 'x' })).rejects.toThrow('has no part “x”');
       await expect(paintObject({ filament: 2, colour: 'red' } as never)).rejects.toThrow('colour');
       start(item('a'), item('b'));
@@ -285,12 +285,14 @@ describe.skipIf(!existsSync(join(pub, 'engine/schema.json')))('commands', () => 
       expect(one.settings).toEqual({});
       expect(one.parts.map((p) => p.settings.extruder)).toEqual([undefined, '3']);
       await expect(assignFilament({ part: 'c', filament: 3 })).rejects.toThrow('has no part c');
-      await expect(assignFilament({ filament: 4 })).rejects.toThrow('There are 3 filaments');
+      await expect(assignFilament({ filament: 4 })).rejects.toThrow(
+        'The last filament is number 3',
+      );
     });
   });
 
   it('set_filament adds one, and changes the material or the colour', async () => {
-    await expect(setFilament({ number: 5 })).rejects.toThrow('add number 4 first');
+    await expect(setFilament({ number: 5 })).rejects.toThrow('Add number 4 first');
     await setFilament({ number: 4, preset: 'Bambu PETG HF', color: '#123456' });
     const { filaments } = app().project;
     expect(filaments).toHaveLength(4);

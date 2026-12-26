@@ -8,9 +8,10 @@
   "repository": { "type": "git", "url": "git+https://github.com/alpaca-tools/alpaca-slicer.git" },
   "type": "module",
   "workspaces": ["apps/*", "packages/*"],
-  "engines": { "node": ">=22" },
+  "engines": { "node": ">=22.18" },
   "scripts": {
     "engine": "node scripts/fetch-engine.ts",
+    "start": "node packages/local/src/main.ts",
     "dev": "npm run dev -w @alpaca/web",
     "build": "npm run build -w @alpaca/web",
     "preview": "npm run preview -w @alpaca/web",

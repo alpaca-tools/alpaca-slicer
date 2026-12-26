@@ -1,9 +1,11 @@
 /** Loads the settings catalog, puts the last setup in place and starts the engine. */
 
+import { offerPrinters } from './commands/send.ts';
 import { lastSetup } from './commands/settings.ts';
 import { startLive } from './engine/live.ts';
 import { startSlicing } from './engine/slicing.ts';
 import type { Schema } from './engine/types.ts';
+import { connect } from './local/printers.ts';
 import { restore, startAutosave } from './project/autosave.ts';
 import { app, set } from './project/store.ts';
 import { Catalog, type PresetBundle } from './settings/catalog.ts';
@@ -17,8 +19,16 @@ async function json<T>(path: string): Promise<T> {
   return r.json();
 }
 
+/** The first printer that is set up on this computer. The website doesn't know any. */
+function ownPrinter(catalog: Catalog) {
+  const own = app().local?.printers.find((p) => p.model);
+  const nozzle = String(own?.nozzle_mm ?? 0.4);
+  const same = catalog.printers().find((p) => p.model === own?.model && p.nozzle === nozzle);
+  return { printer: same?.id, bedType: own?.plate };
+}
+
 export function startSetup(schema: Schema, catalog: Catalog): Setup {
-  const last = lastSetup();
+  const last = { ...ownPrinter(catalog), ...lastSetup() };
   const printer = catalog.find('machine', last.printer) ?? DEFAULT_PRINTER;
   const fits = (kind: 'process' | 'filament', id: string | undefined) => {
     const known = catalog.find(kind, id);
@@ -49,6 +59,7 @@ export async function boot() {
     const [schema, bundle] = await Promise.all([
       json<Schema>('engine/schema.json'),
       json<PresetBundle>('presets/bambu.json'),
+      connect().then(offerPrinters),
     ]);
     const catalog = new Catalog(bundle, schema);
     const fresh = { ...app().project, ...startSetup(schema, catalog) };

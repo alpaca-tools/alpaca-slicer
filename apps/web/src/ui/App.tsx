@@ -10,6 +10,7 @@ import { LayerSlider, ViewSwitch } from './Layers.tsx';
 import { ObjectTools } from './ObjectTools.tsx';
 import { paintKey } from './PaintBar.tsx';
 import { Palette } from './Palette.tsx';
+import { PrintDialog } from './Printers.tsx';
 import { Actions, Result } from './Result.tsx';
 import { Sentence } from './Sentence.tsx';
 import { Settings } from './Settings.tsx';
@@ -102,7 +103,7 @@ function hotkey(e: KeyboardEvent) {
     .join('+');
   // In a menu the shortcuts with a modifier still work; in a text field undo is the field's own.
   const text = el.closest('input:not([type=range], [type=radio], [type=checkbox]), textarea');
-  if (typing && !(mod && (/^mod\+[sro,]$/.test(name) || (!text && /z$/.test(name))))) return;
+  if (typing && !(mod && (/^mod\+[spro,]$/.test(name) || (!text && /z$/.test(name))))) return;
   // Tab moves the focus as everywhere, unless nothing has it.
   if (name === 'tab' && document.activeElement !== document.body) return;
   const hit = commands().find((c) => c.menu?.keys === name && (c.menu.when?.() ?? true));
@@ -325,6 +326,7 @@ export function App() {
             )}
           </div>
           <Palette />
+          <PrintDialog />
           <Notice />
         </>
       )}

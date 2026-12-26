@@ -1,0 +1,180 @@
+/** The app as `npm start` serves it, with a Bambu Studio and printers that only exist here. */
+import { readFileSync, rmSync } from 'node:fs';
+import type { AddressInfo } from 'node:net';
+import { join, resolve } from 'node:path';
+import { expect, type Page } from '@playwright/test';
+import { strFromU8, unzipSync } from 'fflate';
+import type { Printer } from '../packages/local/src/printers.ts';
+import { createApp } from '../packages/local/src/server.ts';
+import type { Spool, Start } from '../packages/local/src/types.ts';
+import { test as base, cube, open, run, sliced, start } from './helpers.ts';
+
+const printer = (name: string, model: string, more = {}): Printer => ({
+  name,
+  model: `Bambu Lab ${model}`,
+  host: 'secret',
+  serial: 'secret',
+  access_code: 'secret',
+  ...more,
+});
+const spool = (slot: number, color: string): Spool => ({
+  slot,
+  place: `slot ${slot + 1}`,
+  type: 'PLA',
+  name: 'PLA Basic',
+  id: 'GFA00',
+  color,
+});
+
+interface Bench {
+  /** Files that Bambu Studio was asked to open. */
+  opened: string[];
+  cards: Map<string, Uint8Array>;
+  jobs: Array<Start & { on: string }>;
+  /** Files stay on their way until it is called. */
+  arrive?: () => void;
+  slow: boolean;
+}
+
+const test = base.extend<{ bench: Bench }>({
+  // biome-ignore lint/correctness/noEmptyPattern: Playwright reads the pattern
+  bench: async ({}, use) => use({ opened: [], cards: new Map(), jobs: [], slow: false }),
+  baseURL: async ({ bench }, use) => {
+    const server = createApp({
+      dist: join(import.meta.dirname, '../apps/web/dist'),
+      studio: {
+        open: async (file) => {
+          bench.opened.push(file);
+        },
+      },
+      printers: () => [
+        printer('a1', 'A1'),
+        printer('mini', 'A1 mini'),
+        printer('lan', 'A1', { developer_mode: true }),
+      ],
+      status: async () => ({
+        state: 'ready',
+        nozzle_mm: 0.4,
+        spools: [spool(0, '#FEC600'), spool(1, '#000000')],
+      }),
+      save: async (p, name, bytes, { progress, signal }) => {
+        progress(40);
+        if (bench.slow)
+          await new Promise<void>((resolve, reject) => {
+            bench.arrive = resolve;
+            signal.addEventListener('abort', () => reject(new Error('Cancelled')));
+          });
+        const key = `${p.name}: ${name}`;
+        const replaced = bench.cards.has(key);
+        bench.cards.set(key, bytes);
+        return { replaced };
+      },
+      start: async (p, job) => {
+        bench.jobs.push({ on: p.name, ...job });
+      },
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    await use(`http://localhost:${(server.address() as AddressInfo).port}/`);
+    server.closeAllConnections();
+    server.close();
+    for (const file of bench.opened) rmSync(resolve(file, '../..'), { recursive: true });
+  },
+});
+
+const gcodeIn = (file: Uint8Array) => strFromU8(unzipSync(file)['Metadata/plate_1.gcode']);
+const ways = (page: Page) => page.getByRole('button', { name: '▾' }).click();
+
+test('opens the plate in Bambu Studio', async ({ page, bench }) => {
+  await start(page);
+  await open(page, cube());
+  await sliced(page);
+  expect(await page.evaluate(() => crossOriginIsolated)).toBe(true);
+  await page.getByRole('button', { name: 'Open in Bambu Studio' }).click();
+  await expect(page.getByText('Send it to the printer from there')).toBeVisible();
+  expect(bench.opened).toHaveLength(1);
+  expect(bench.opened[0]).toMatch(/[\\/]cube\.gcode\.3mf$/);
+  expect(gcodeIn(readFileSync(bench.opened[0]))).toContain('; total layer number: 100');
+});
+
+test('saves the plate on a printer, or stops halfway', async ({ page, bench }) => {
+  await start(page);
+  await open(page, cube());
+  await sliced(page);
+  await ways(page);
+  await expect(
+    page.getByRole('button', { name: /mini’s SD card sliced for the A1/ }),
+  ).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Print on a1' })).toHaveCount(0);
+  bench.slow = true;
+  await page.getByRole('button', { name: /^Save on a1’s SD card start it there/ }).click();
+  await expect(page.getByText('Saving on a1, 40 %')).toBeVisible();
+  await page.getByRole('button', { name: '×' }).click();
+  await expect(page.getByRole('button', { name: 'Open in Bambu Studio' })).toBeVisible();
+  expect(bench.cards.size).toBe(0);
+  bench.slow = false;
+  expect(await run(page, 'save_to_printer', { printer: 'a1' })).toEqual({
+    saved: 'cube.gcode.3mf',
+    printer: 'a1',
+  });
+  await expect(page.getByText('Saved on a1. Start it on the printer’s display.')).toBeVisible();
+  expect([...bench.cards.keys()]).toEqual(['a1: cube.gcode.3mf']);
+  expect(gcodeIn(bench.cards.get('a1: cube.gcode.3mf')!)).toContain('; total layer number: 100');
+  // Once more, over the first. It says so.
+  await run(page, 'save_to_printer', { printer: 'a1' });
+  await expect(page.getByText('Saved on a1, over the file with that name.')).toBeVisible();
+  expect(bench.jobs).toEqual([]);
+});
+
+test('starts a print only when a person has looked and clicked', async ({ page, bench }) => {
+  await start(page);
+  await open(page, cube());
+  await run(page, 'set_filament', { number: 1, color: '#101010' });
+  await run(page, 'set_filament', { number: 2, color: '#FFD000' });
+  await run(page, 'add_shape', { shape: 'box' });
+  await run(page, 'assign_filament', { filament: 2 });
+  await sliced(page);
+  await ways(page);
+  await page.getByRole('button', { name: /^Print on lan/ }).click();
+  const dialog = page.getByRole('dialog', { name: 'Print on lan?' });
+  // The black spool for the black cube, although it is the second one.
+  await expect(dialog.getByLabel('Filament 1, PLA')).toHaveValue('1');
+  await expect(dialog.getByLabel('Filament 2, PLA')).toHaveValue('0');
+  const go = dialog.getByRole('button', { name: 'Start printing' });
+  await go.evaluate((button: HTMLButtonElement) => button.click());
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  expect(bench.cards.size).toBe(0);
+
+  await ways(page);
+  await page.getByRole('button', { name: /^Print on lan/ }).click();
+  await dialog.getByRole('switch', { name: 'Record a timelapse' }).click();
+  await go.click();
+  await expect(page.getByText('lan has started to print')).toBeVisible();
+  const [file] = bench.cards.keys();
+  expect(bench.jobs).toEqual([
+    { on: 'lan', file: file.replace('lan: ', ''), slots: [1, 0], levelling: true, timelapse: true },
+  ]);
+  // Where the owner hasn't allowed it, not even an agent gets that far.
+  await expect(run(page, 'start_print', { printer: 'a1' })).rejects.toThrow(/isn’t set up/);
+});
+
+test('knows what is loaded', async ({ page }) => {
+  await start(page);
+  await open(page, cube());
+  await page.getByRole('button', { name: 'PLA Basic' }).click();
+  await page.getByRole('group', { name: 'Loaded in a1' }).getByTitle('PLA Basic, slot 1').click();
+  const { filaments } = await run(page, 'get_project');
+  expect(filaments[0].color).toBe('#FEC600');
+  const { printers } = await run(page, 'list_printers');
+  expect(printers.map((p: any) => [p.name, p.takes_this_plate, p.why_not])).toEqual([
+    ['a1', true, undefined],
+    ['mini', false, 'sliced for the A1'],
+    ['lan', true, undefined],
+  ]);
+  expect(printers[0].filaments[0]).toMatchObject({
+    preset: 'Bambu PLA Basic @BBL A1',
+    color: '#FEC600',
+  });
+  expect(JSON.stringify(printers)).not.toContain('secret');
+});

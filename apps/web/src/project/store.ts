@@ -1,6 +1,8 @@
 /** The app's state. Only commands change the project; the interface and agents both go through them. */
+import type { Setup, Spool, Status } from '@alpaca/local/types';
 import { create } from 'zustand';
 import type { Schema, SliceReport, SliceResult } from '../engine/types.ts';
+import type { Need } from '../local/fit.ts';
 import type { Catalog } from '../settings/catalog.ts';
 import type { ConnectorShape, CutPlan } from './cut.ts';
 import type { ConnectorType, Place, Plane } from './section.ts';
@@ -67,6 +69,25 @@ export interface Cut {
   places: Place[] | null;
 }
 
+/** What the server on this computer knows. */
+export interface Local extends Setup {
+  /** The printers that were asked how they are; a text says why one gave no answer. */
+  states: Record<string, Status | string | undefined>;
+}
+
+/** A print that waits for a last look and a click. */
+export interface Asking {
+  printer: string;
+  title: string;
+  /** What the settings expect to be on the bed, like “Textured PEI Plate”. */
+  plate: string;
+  needs: Need[];
+  spools: Spool[];
+  /** Which spool prints each filament; null when no loaded one can. */
+  slots: Array<number | null>;
+  answer(yes: { slots: number[]; levelling: boolean; timelapse: boolean } | null): void;
+}
+
 export interface State {
   ready: boolean;
   /** Why the app can't start, in words for the user. */
@@ -105,6 +126,11 @@ export interface State {
   settingsQuery: string;
   palette: boolean;
   notice: { id: number; text: string; undo?: boolean; error?: boolean } | null;
+  /** Null on the website, which reaches neither Bambu Studio nor printers. */
+  local: Local | null;
+  /** A file on its way to a printer. */
+  sending: { to: string; percent: number } | null;
+  asking: Asking | null;
 }
 
 export const emptyProject = (): Project => ({
@@ -159,6 +185,9 @@ export const useApp = create<State>(() => ({
   settingsQuery: '',
   palette: false,
   notice: null,
+  local: null,
+  sending: null,
+  asking: null,
 }));
 
 export const app = () => useApp.getState();

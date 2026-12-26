@@ -102,7 +102,8 @@ export function Pop({ label, className = '', title, wide, side = 'top', children
         popover="auto"
         role="dialog"
         className={`pop${wide ? ' wide' : ''}`}
-        onToggle={(e) => setOpen(e.newState === 'open')}
+        // Before, not after: otherwise it shows empty and in the wrong place for a moment.
+        onBeforeToggle={(e) => setOpen(e.newState === 'open')}
       >
         {open && children(close)}
       </div>

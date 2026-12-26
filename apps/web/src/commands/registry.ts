@@ -3,6 +3,7 @@
  * same ones, so an agent can do whatever a person can, with the same checks and the same undo.
  */
 import { z } from 'zod';
+import { isLocal } from '../local/client.ts';
 import { notify } from '../project/store.ts';
 
 export interface Context {
@@ -22,6 +23,8 @@ export interface Command<S extends z.ZodType = z.ZodType, O = unknown> {
   untrusted?: boolean;
   /** False for what only makes sense with a mouse, like opening a file dialog. */
   agent?: boolean;
+  /** Needs the server that `npm start` runs, so the website doesn't have it. */
+  local?: boolean;
   /** Shown in ⌘K when it needs no input. */
   menu?: { label: string; keys?: string; when?: () => boolean };
   run(input: z.output<S>, context: Context): O | Promise<O>;
@@ -32,12 +35,15 @@ export interface Runner<S extends z.ZodType, O> {
   command: Command<S, O>;
 }
 
+// Otherwise zod builds functions from text, which the page's security policy forbids.
+z.config({ jitless: true });
+
 const registry = new Map<string, Command<any, any>>();
 
 export function command<S extends z.ZodType, O>(def: Command<S, O>): Runner<S, O> {
   // A misspelled name should be an error, not silently ignored.
   if (def.input instanceof z.ZodObject) def = { ...def, input: def.input.strict() as unknown as S };
-  registry.set(def.name, def);
+  if (!def.local || isLocal) registry.set(def.name, def);
   const runner = ((input: z.input<S>, context: Partial<Context> = {}) =>
     execute(def, input, context)) as Runner<S, O>;
   runner.command = def;

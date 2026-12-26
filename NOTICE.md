@@ -21,6 +21,9 @@ at https://github.com/alpaca-tools/alpaca-slicer.
   flat geometry of the quick preview, compiled for the browser by Erik Sombroek
   (https://github.com/ErikSom/Clipper2-WASM).
 
+- **Bambu Studio** by Bambu Lab (https://github.com/bambulab/BambuStudio), AGPL-3.0: the root certificates in
+  `packages/local/bambu-ca.pem`, by which the server on your computer recognizes a printer.
+
 The quick preview is written for this project. It follows OrcaSlicer's rules, in places step by step, so
 that both show the same print.
 

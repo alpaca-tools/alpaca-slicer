@@ -15,6 +15,7 @@ export function Palette() {
 /** What people look for most, first. */
 const FIRST = [
   'pick_file',
+  'open_in_bambu_studio',
   'save_gcode_3mf',
   'save_project',
   'show_layers',

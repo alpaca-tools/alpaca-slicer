@@ -5,6 +5,7 @@ import { liveSettled } from '../engine/live.ts';
 import { isFresh, printedOn, shownPreview } from '../engine/preview.ts';
 import { duration, estimate, type Summary, summarize } from '../engine/result.ts';
 import { cancelSlice, slicePlate } from '../engine/slicing.ts';
+import { isLocal } from '../local/client.ts';
 import { modelFile, projectFile } from '../project/export.ts';
 import { app, commit, itemsOn, notify, type PlateResult, set } from '../project/store.ts';
 import type { Plate } from '../project/types.ts';
@@ -13,14 +14,14 @@ import { describeEvents } from './layers.ts';
 import { command } from './registry.ts';
 import { describeItem, loaded, round } from './shared.ts';
 
-const plateNumber = z
+export const plateNumber = z
   .number()
   .int()
   .min(1)
   .optional()
   .describe('Number of the plate; leave out for the shown one');
 
-function plateBy(number: number | undefined): { plate: Plate; number: number } {
+export function plateBy(number: number | undefined): { plate: Plate; number: number } {
   const { project, plate } = app();
   const i = number === undefined ? project.plates.findIndex((p) => p.id === plate) : number - 1;
   if (!project.plates[i])
@@ -289,8 +290,13 @@ export async function sliced(plate: string) {
   return result.exact;
 }
 
-export const fileName = () =>
-  (app().project.name || 'Print').replace(/[\\/:*?"<>|]+/g, '-').slice(0, 80);
+/** After the project, with the number of the plate if there are several. */
+export function fileName(ending: string, plate?: number) {
+  const { name, plates } = app().project;
+  const plain = name.replace(/[\\/:*?"<>|\p{Cc}]+/gu, '-').replace(/^[.\s]+/, '');
+  const number = plate && plates.length > 1 ? `-plate-${plate}` : '';
+  return `${plain.slice(0, 80) || 'Print'}${number}.${ending}`;
+}
 
 /** A sliced plate the way Bambu printers and Bambu Studio take it. */
 export async function plateFile(plate: string): Promise<Uint8Array> {
@@ -320,9 +326,7 @@ export const exportFile = command({
   async run({ format, plate }) {
     const target = plateBy(plate);
     const { schema, catalog, project } = loaded();
-    const number =
-      project.plates.length > 1 && format !== 'project' ? `-plate-${target.number}` : '';
-    const name = `${fileName()}${number}.${format === 'project' ? '3mf' : format}`;
+    const name = format === 'project' ? fileName('3mf') : fileName(format, target.number);
     let bytes: Uint8Array;
     if (format === 'project') {
       if (!project.items.length) throw new Error('The project is empty.');
@@ -358,6 +362,7 @@ for (const [format, label] of [
     menu: {
       label,
       ...(format === 'project' ? { keys: 'mod+s' } : {}),
+      ...(format === 'gcode.3mf' && !isLocal ? { keys: 'mod+p' } : {}),
       when: () => app().project.items.length > 0,
     },
     run: () => exportFile({ format }),

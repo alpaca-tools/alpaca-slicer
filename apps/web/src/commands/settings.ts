@@ -448,7 +448,7 @@ export const setFilament = command({
     const i = number - 1;
     if (i > project.filaments.length)
       throw new Error(
-        `There are ${project.filaments.length} filaments; add number ${project.filaments.length + 1} first.`,
+        `The last filament is number ${project.filaments.length}. Add number ${project.filaments.length + 1} first.`,
       );
     const adds = i === project.filaments.length;
     const base = project.filaments[i] ?? {
@@ -564,7 +564,7 @@ export const assignFilament = command({
     const items = targets(objects);
     if (filament > project.filaments.length)
       throw new Error(
-        `There are ${project.filaments.length} filaments. Add one with set_filament.`,
+        `The last filament is number ${project.filaments.length}. Add another one with set_filament first.`,
       );
     if (part && !items.some((i) => i.parts.some((p) => p.id === part)))
       throw new Error(`${names(items)} has no part ${part}.`);

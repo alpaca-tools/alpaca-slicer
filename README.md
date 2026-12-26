@@ -47,6 +47,8 @@ works offline.
 - Cuts models in two, straight or at a slant, with pins, pegs or snaps to put them together again.
 - Shows every layer by line type, speed, layer time, filament, height or width.
 - Saves `.gcode.3mf` for the printer, plain G-code, or the project as 3MF.
+- [On your own computer](#with-your-printers) it also hands the plate to Bambu Studio or to your printer, and
+  knows which filaments are loaded.
 
 ## For agents
 
@@ -63,6 +65,45 @@ await alpaca.run('paint_object', { filament: 2, facing: 'up' });
 await alpaca.run('slice');
 ```
 
+With your printers connected, agents can look at them, open a plate in Bambu Studio and save it on an SD card.
+A print only starts when you click for it.
+
+## With your printers
+
+A website can't reach Bambu Studio or your printers. The same app can when it runs on your computer. You need
+[Node.js](https://nodejs.org) 22.18 or newer:
+
+```sh
+git clone https://github.com/alpaca-tools/alpaca-slicer.git
+cd alpaca-slicer
+npm install
+npm start
+```
+
+**Open in Bambu Studio** then takes the place of the download. For the rest, list your printers in
+`~/.config/alpaca-slicer/printers.json`. The printer's display shows its address and access code in the network
+settings, and its serial number in the device settings.
+
+```json
+{
+  "a1": {
+    "host": "192.168.1.50",
+    "serial": "0123456789ABCDE",
+    "access_code": "12345678",
+    "model": "A1"
+  }
+}
+```
+
+- The filament menu shows the spools that are loaded, so that one click takes over their material and colour.
+- **Save on a1's SD card** puts the plate on the printer, also in cloud mode. You start it on the display.
+- **Print on a1** starts it right away. For that the printer needs LAN Only and Developer Mode, and its entry
+  `"developer_mode": true`. The app shows which spool prints what and waits for your click, every time.
+
+Addresses and access codes stay in that file and never reach the page. The server answers to this computer
+only, and to no other website. It also checks that a printer is the one with that serial number before it sends
+the code.
+
 ## How fast it is
 
 On an Apple M1 Pro a second visit is ready in half a second, and a model with 250,000 triangles appears in 0.2
@@ -70,14 +111,11 @@ seconds. After a change, the quick preview shows all layers of a Benchy in 0.05 
 slice takes about 1.5. The filament is within 0.3 % of what Bambu Studio says for the same project.
 [All measurements](docs/performance.md), with the known differences.
 
-## Run it yourself
+## Work on it
 
-You need Node.js 22 or newer.
+After `npm install`:
 
 ```sh
-git clone https://github.com/alpaca-tools/alpaca-slicer.git
-cd alpaca-slicer
-npm install
 npm run engine   # downloads the slicing engine, pinned in engine.lock.json
 npm run dev
 ```

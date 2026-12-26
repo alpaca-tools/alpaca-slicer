@@ -4,6 +4,7 @@ import { describeEvents } from '../commands/layers.ts';
 import { arrange } from '../commands/objects.ts';
 import { allowMixedTemperatures, exportFile, showLayers } from '../commands/print.ts';
 import { act } from '../commands/registry.ts';
+import { openStudio, stopSending } from '../commands/send.ts';
 import { jobKey } from '../engine/job.ts';
 import { isFresh } from '../engine/preview.ts';
 import { duration, estimate, listed, summarize } from '../engine/result.ts';
@@ -11,6 +12,7 @@ import { inTurn } from '../project/events.ts';
 import { itemsOn, useApp } from '../project/store.ts';
 import { num } from '../settings/values.ts';
 import { Pop } from './bits.tsx';
+import { PrinterOptions } from './Printers.tsx';
 import { shortFilament, useSetup } from './use.ts';
 
 const MIXED = /nozzle temperatures are incompatible/i;
@@ -178,8 +180,25 @@ export function Actions() {
   const plate = useApp((s) => s.plate);
   const job = useApp((s) => (s.job?.plate === s.plate ? s.job : null));
   const fresh = useApp((s) => isFresh(s.plate, s));
+  const studio = useApp((s) => !!s.local?.studio);
+  const sending = useApp((s) => s.sending);
   if (!itemsOn(project, plate).length) return null;
+  if (sending)
+    return (
+      <div className="actions">
+        <output
+          className="primary"
+          style={{ '--done': `${sending.percent}%` } as React.CSSProperties}
+        >
+          Saving on {sending.to}, {sending.percent} %
+        </output>
+        <button type="button" className="primary more" title="Stop" onClick={stopSending}>
+          ×
+        </button>
+      </div>
+    );
   const files = [
+    ...(studio ? [['gcode.3mf', 'Sliced file', 'for printers and Bambu Studio'] as const] : []),
     ['gcode', 'G-code', 'plain, for other tools'],
     ['project', 'Project', '3MF with everything, to go on later'],
     ['stl', 'STL', 'the models of this plate'],
@@ -190,13 +209,19 @@ export function Actions() {
         type="button"
         className="primary"
         style={{ '--done': `${fresh ? 100 : (job?.percent ?? 0)}%` } as React.CSSProperties}
-        onClick={() => act(exportFile({}))}
+        onClick={() => act(studio ? openStudio({}) : exportFile({}))}
       >
-        Save for printer
+        {studio ? 'Open in Bambu Studio' : 'Save for printer'}
       </button>
-      <Pop className="primary more" label="▾" title="Other files">
+      <Pop
+        className="primary more"
+        label="▾"
+        title={studio ? 'Other ways to print' : 'Other files'}
+        wide={studio}
+      >
         {(close) => (
           <div className="options">
+            <PrinterOptions close={close} />
             {files.map(([format, label, note]) => (
               <button
                 key={format}

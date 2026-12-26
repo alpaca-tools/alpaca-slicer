@@ -150,8 +150,11 @@ const NOZZLE_TYPES: Record<string, number> = {
   'TPU High Flow': 3,
 };
 
-/** Support material has names of its own, by which the printer finds it in the AMS. */
 const SUPPORT_TYPES: Record<string, string> = { PLA: 'PLA-S', PA: 'PA-S', ABS: 'ABS-S' };
+
+/** What printers call a material. Support material has names of its own. */
+export const printerType = (type: string, isSupport: boolean): string =>
+  (isSupport && SUPPORT_TYPES[type]) || type;
 
 function sliceInfo(input: WriteInput, index: number): string {
   const { gcode, stats, toolpath } = input.plates[index].sliced!;
@@ -202,11 +205,10 @@ function sliceInfo(input: WriteInput, index: number): string {
   }
   for (let f = 0; f < count; f++) {
     if (!(stats.filamentMm[f] > 0)) continue;
-    const kind = at('filament_type', f);
-    const support = at('filament_is_support', f) === '1' && SUPPORT_TYPES[kind];
+    const kind = printerType(at('filament_type', f), at('filament_is_support', f) === '1');
     out +=
       `${pad}<filament id="${f + 1}" tray_info_idx="${escapeXml(at('filament_ids', f))}"` +
-      ` type="${escapeXml(support || kind)}" color="${escapeXml(at('filament_colour', f))}"` +
+      ` type="${escapeXml(kind)}" color="${escapeXml(at('filament_colour', f))}"` +
       ` used_m="${(stats.filamentMm[f] / 1000).toFixed(2)}" used_g="${(stats.filamentG[f] ?? 0).toFixed(2)}"` +
       ` group_id="0" nozzle_diameter="${nozzle.toFixed(2)}" volume_type="${type}"` +
       ` used_for_object="${uses.has(`${f}o`)}" used_for_support="${uses.has(`${f}s`)}"/>\n`;
