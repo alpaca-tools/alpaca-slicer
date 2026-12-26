@@ -50,6 +50,7 @@ function ball(n: number): Uint8Array {
 }
 
 const say = (what: string, value: string) => console.log(`${what.padEnd(58)} ${value}`);
+const ms = (x: number) => Math.round(x);
 const median = (list: number[]) => [...list].sort((a, b) => a - b)[Math.floor(list.length / 2)];
 const run = (page: Page, name: string, input: unknown = {}): Promise<any> =>
   page.evaluate(([n, i]) => (window as any).alpaca.run(n, i), [name, input] as const);
@@ -113,13 +114,48 @@ const opened: number[] = [];
 for (let i = 0; i < 3; i++) opened.push(await drop(page, 'ball.3mf', file));
 say('3MF with 249,924 triangles until visible', `${Math.round(median(opened))} ms`);
 
+/** Each is tried three times, with these values. */
+const CHANGES: Array<[string, string, Array<string | number>]> = [
+  ['walls', 'wall_loops', [3, 4, 2]],
+  ['infill', 'sparse_infill_density', ['20%', '25%', '15%']],
+  ['shell layers on top', 'top_shell_layers', [4, 3, 5]],
+  ['layer height', 'layer_height', [0.16, 0.24, 0.2]],
+  ['speed', 'outer_wall_speed', [100, 120, 200]],
+];
+
+/** Milliseconds until the quick preview has the layer that is looked at, and until it has all. */
+async function live(page: Page, change: () => Promise<unknown>): Promise<[number, number]> {
+  await page.evaluate(() => performance.clearMeasures());
+  await change();
+  await page.waitForFunction(() => performance.getEntriesByName('live all').length);
+  const times = await page.evaluate(() =>
+    ['live first', 'live all'].map((n) => performance.getEntriesByName(n)[0].duration),
+  );
+  // Until the picture is there and nothing else is going on.
+  await page.waitForTimeout(200);
+  return times as [number, number];
+}
+
 for (const path of process.argv.slice(2)) {
   const bytes = readFileSync(path);
-  say(
-    `${basename(path)} until visible`,
-    `${Math.round(await drop(page, basename(path), bytes))} ms`,
-  );
+  await run(page, 'set_auto_slice', { on: false });
+  let visible = 0;
+  const [first, whole] = await live(page, async () => {
+    visible = await drop(page, basename(path), bytes);
+  });
+  say(`${basename(path)} until visible`, `${Math.round(visible)} ms`);
   await run(page, 'allow_mixed_temperatures', { allow: true }).catch(() => {});
+  say('  quick preview after opening, shown layer / all', `${ms(first)} / ${ms(whole)} ms`);
+  await run(page, 'show_layers', { height_mm: 12 }).catch(() => run(page, 'show_layers'));
+  for (const [what, key, values] of CHANGES) {
+    const times: string[] = [];
+    for (const value of values) {
+      const change = () => run(page, 'change_settings', { settings: { [key]: value } });
+      times.push((await live(page, change)).map(ms).join(' / '));
+    }
+    say(`  quick preview, other ${what}`, `${times.join(', ')} ms`);
+  }
+  await run(page, 'set_auto_slice', { on: true });
   const times: number[] = [];
   let result: any;
   for (let i = 0; i < 3; i++) {

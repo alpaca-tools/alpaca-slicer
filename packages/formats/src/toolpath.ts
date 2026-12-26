@@ -75,6 +75,11 @@ export class ToolpathBuilder {
     return this.starts.length;
   }
 
+  /** Where the first move sets out from. */
+  startAt(x: number, y: number, z: number) {
+    this.positions.set([x, y, z]);
+  }
+
   beginLayer(z: number) {
     if (this.starts.length) this.seconds.push(this.pending);
     this.pending = 0;

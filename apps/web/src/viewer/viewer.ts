@@ -3,8 +3,8 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import { layFlat, movePrimeTower, placeObject, selectObjects } from '../commands/objects.ts';
-import { shownPath } from '../commands/print.ts';
 import { act } from '../commands/registry.ts';
+import { shownPreview } from '../engine/preview.ts';
 import { type Bed, bedOf } from '../project/import.ts';
 import { itemBox, matrixOf } from '../project/meshes.ts';
 import { app, itemsOn, type State, set, settle, useApp } from '../project/store.ts';
@@ -72,7 +72,6 @@ export class Viewer {
     look: THREE.Vector3;
     t0: number;
   } | null = null;
-  private pathKey = '';
   private stop: Array<() => void> = [];
   private size: Bed = { width: 256, depth: 256, height: 256, keepOut: [] };
   /** Space the text at the bottom takes, so that the print is centred in what is left. */
@@ -229,7 +228,8 @@ export class Viewer {
       s.project !== before.project ||
       s.plate !== before.plate ||
       s.mode !== before.mode ||
-      s.results !== before.results
+      s.results !== before.results ||
+      s.live !== before.live
     )
       this.syncModels(s);
     this.syncPaths(s, before);
@@ -251,8 +251,7 @@ export class Viewer {
   }
 
   private syncModels(s: State) {
-    const path = s.mode === 'preview' ? shownPath() : null;
-    this.models.visible = !path;
+    this.models.visible = !(s.mode === 'preview' && shownPreview(s));
     const ghost = s.mode === 'preview';
     const gone = new Set(this.shown.keys());
     for (const item of itemsOn(s.project, s.plate)) {
@@ -312,17 +311,13 @@ export class Viewer {
   }
 
   private syncPaths(s: State, before: State | null) {
-    const path = s.mode === 'preview' ? shownPath() : null;
-    const rebuilt = this.paths.setPath(path, s.hidden);
-    this.paths.object.visible = !!path;
-    if (!path) return;
-    const colors = s.project.filaments.map((f) => f.color);
-    const key = `${s.colorBy}|${colors.join()}`;
-    if (rebuilt || key !== this.pathKey) {
-      this.pathKey = key;
-      this.paths.setColors(colorizer(path, s.colorBy, colors));
-    }
-    if (rebuilt || !before || s.layers !== before.layers || s.progress !== before.progress)
+    const preview = s.mode === 'preview' ? shownPreview(s) : null;
+    const changed = this.paths.setPreview(preview, s.hidden);
+    this.paths.object.visible = !!preview;
+    if (!preview) return;
+    const filaments = s.project.filaments.map((f) => f.color);
+    this.paths.setColors(colorizer(preview, s.colorBy, filaments));
+    if (changed || !before || s.layers !== before.layers || s.progress !== before.progress)
       this.paths.setRange(s.layers.from, s.layers.to, s.progress, this.camera.position.z < 0);
   }
 

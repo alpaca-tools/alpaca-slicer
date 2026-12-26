@@ -17,6 +17,12 @@ at https://github.com/alpaca-tools/alpaca-slicer.
 - **CubbySlicer** by Josh TheDerf (https://github.com/JoshTheDerf/cubbyslicer), AGPL-3.0: the way of
   talking to the engine, of resolving presets and of writing 3MF files follows it, and so does the order
   of the settings pages.
+- **Clipper2** by Angus Johnson (https://github.com/AngusJohnson/Clipper2), Boost Software License 1.0: the
+  flat geometry of the quick preview, compiled for the browser by Erik Sombroek
+  (https://github.com/ErikSom/Clipper2-WASM).
+
+The quick preview is written for this project. It follows OrcaSlicer's rules, in places step by step, so
+that both show the same print.
 
 Alpaca Slicer is not affiliated with Bambu Lab, OrcaSlicer or Prusa Research. Bambu Lab, Bambu Studio and
 the names of printers and filaments are trademarks of their owners.

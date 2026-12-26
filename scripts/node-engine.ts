@@ -1,9 +1,11 @@
 /** The engine in Node, for tests and measurements: the same core, catalog and job code as in the browser. */
 import { existsSync, readFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { checkVersion, type EngineModule, slice, type Wait } from '../apps/web/src/engine/core.ts';
 import type { Schema, SliceJob } from '../apps/web/src/engine/types.ts';
+import { addModelFile, bedOf, projectFrom } from '../apps/web/src/project/import.ts';
+import { readModel } from '../apps/web/src/project/read.ts';
 import { Catalog } from '../apps/web/src/settings/catalog.ts';
 import { firstBedType, type Setup } from '../apps/web/src/settings/resolve.ts';
 
@@ -31,6 +33,20 @@ export function defaultSetup(
     filaments: [{ preset: catalog.defaultFilament(printer), changes: {}, color: '#00AE42' }],
     bedType: firstBedType(schema),
   };
+}
+
+/** Opens a file as the app does. With `defaults` its own settings are ignored. */
+export function openProject(path: string, schema: Schema, catalog: Catalog, defaults = false) {
+  const file = readModel(basename(path), new Uint8Array(readFileSync(path)));
+  if (defaults) file.settings = null;
+  const setup = defaultSetup(schema, catalog);
+  const { project, otherPrinter } = projectFrom(file, basename(path), schema, catalog, setup);
+  if (!file.settings) {
+    const bed = bedOf(catalog.values('machine', setup.printer.preset));
+    project.items = [];
+    project.items = addModelFile(project, file, project.plates[0].id, bed).added;
+  }
+  return { project, otherPrinter };
 }
 
 export async function loadEngine(threads = false): Promise<EngineModule> {

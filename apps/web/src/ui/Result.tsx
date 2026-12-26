@@ -2,8 +2,9 @@
 
 import { allowMixedTemperatures, exportFile, showLayers } from '../commands/print.ts';
 import { act } from '../commands/registry.ts';
-import { duration, summarize } from '../engine/result.ts';
-import { isFresh } from '../engine/slicing.ts';
+import { jobKey } from '../engine/job.ts';
+import { isFresh } from '../engine/preview.ts';
+import { duration, estimate, listed, summarize } from '../engine/result.ts';
 import { itemsOn, useApp } from '../project/store.ts';
 import { num } from '../settings/values.ts';
 import { Pop } from './bits.tsx';
@@ -19,11 +20,12 @@ export function Result() {
   const result = useApp((s) => s.results[s.plate]);
   const job = useApp((s) => (s.job?.plate === s.plate ? s.job : null));
   const engine = useApp((s) => s.engine);
+  const live = useApp((s) => s.live[s.plate]);
   const empty = !itemsOn(project, plate).length;
   if (empty) return null;
   const fresh = isFresh(plate);
 
-  if (result?.error && !job) {
+  if (result?.error && !job && result.key === jobKey(project, plate)) {
     const { message } = result.error;
     const mixed = MIXED.test(message);
     return (
@@ -39,24 +41,24 @@ export function Result() {
       </div>
     );
   }
-  if (!result?.exact) {
-    if (engine === 'failed')
-      return <p className="result">The slicing engine could not be loaded.</p>;
+  const guess = fresh || !live ? null : estimate(live, config, project.printer.preset, plate);
+  const s = guess ?? (result?.exact ? summarize(result.exact, config) : null);
+  if (!s)
     return (
       <p className="result waiting" aria-live="polite">
-        {engine === 'loading'
-          ? 'Loading the slicing engine…'
-          : job
-            ? `Slicing, ${job.percent} %…`
-            : 'Working out how long it takes…'}
+        {engine === 'failed'
+          ? 'The slicing engine could not be loaded.'
+          : engine === 'loading'
+            ? 'Loading the slicing engine…'
+            : job
+              ? `Slicing, ${job.percent} %…`
+              : 'Working out how long it takes…'}
       </p>
     );
-  }
-  const s = summarize(result.exact, config);
   const price = num(config.filament_cost);
   return (
-    <div className={`result${fresh ? '' : ' stale'}`} aria-live="polite">
-      Takes{' '}
+    <div className={`result${fresh || guess ? '' : ' stale'}`} aria-live="polite">
+      Takes {guess && 'about '}
       <Pop className="word" wide label={duration(s.seconds)} title="More about this print">
         {(close) => (
           <>
@@ -113,7 +115,14 @@ export function Result() {
         )}
       </Pop>{' '}
       and {grams(s.grams)} g{s.wasteGrams >= 0.5 ? `, ${grams(s.wasteGrams)} g of it waste` : ''}
-      {job ? <span className="again"> (updating, {job.percent} %)</span> : '.'}
+      {guess?.without.length ? `, not counting ${listed(guess.without)}` : ''}
+      {job && !guess ? <span className="again"> (updating, {job.percent} %)</span> : '.'}
+      {guess && engine === 'failed' && (
+        <span className="warning">
+          {' '}
+          The slicing engine could not be loaded, so nothing can be saved for the printer.
+        </span>
+      )}
       {fresh &&
         s.warnings
           .filter((w) => !(project.mixedTemperatures && MIXED.test(w)))
@@ -131,6 +140,7 @@ export function Actions() {
   const { project } = useSetup();
   const plate = useApp((s) => s.plate);
   const job = useApp((s) => (s.job?.plate === s.plate ? s.job : null));
+  const fresh = useApp((s) => isFresh(s.plate, s));
   if (!itemsOn(project, plate).length) return null;
   const files = [
     ['gcode', 'G-code', 'plain, for other tools'],
@@ -142,7 +152,7 @@ export function Actions() {
       <button
         type="button"
         className="primary"
-        style={{ '--done': `${job?.percent ?? 100}%` } as React.CSSProperties}
+        style={{ '--done': `${fresh ? 100 : (job?.percent ?? 0)}%` } as React.CSSProperties}
         onClick={() => act(exportFile({}))}
       >
         Save for printer

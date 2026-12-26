@@ -21,8 +21,11 @@ function licenses(): Plugin {
     'zustand',
     'zod',
     'fflate',
+    'clipper2-wasm',
     '@fontsource-variable/recursive',
   ];
+  /** Their packages come without the text. */
+  const kept: Record<string, string> = { 'clipper2-wasm': 'packages/live/CLIPPER2-LICENSE' };
   const read = (file: string) => readFileSync(new URL(file, root), 'utf8').trim();
   return {
     name: 'licenses',
@@ -30,7 +33,8 @@ function licenses(): Plugin {
     generateBundle() {
       const texts = packages.map((name) => {
         const { version, license } = JSON.parse(read(`node_modules/${name}/package.json`));
-        return `${name} ${version} (${license})\n\n${read(`node_modules/${name}/LICENSE`)}\n`;
+        const text = read(kept[name] ?? `node_modules/${name}/LICENSE`);
+        return `${name} ${version} (${license})\n\n${text}\n`;
       });
       const source = [read('NOTICE.md'), ...texts].join(`\n${'-'.repeat(80)}\n\n`);
       this.emitFile({ type: 'asset', fileName: 'licenses.txt', source });

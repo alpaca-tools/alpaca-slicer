@@ -2,6 +2,7 @@
 import { app, notify, type PlateResult, set, useApp } from '../project/store.ts';
 import { Cancelled, loadEngine, SliceError, sliceJob } from './client.ts';
 import { jobFor, jobKey, printed } from './job.ts';
+import { learn } from './result.ts';
 import { towerFor } from './tower.ts';
 
 /** How long the project has to rest before the exact engine starts. */
@@ -17,13 +18,6 @@ let timer = 0;
 
 const store = (plate: string, result: PlateResult) =>
   set((s) => ({ results: { ...s.results, [plate]: result } }));
-
-/** The result belongs to the project as it is now. */
-export function isFresh(plate: string): boolean {
-  const s = app();
-  const r = s.results[plate];
-  return !!r?.exact && r.key === jobKey(s.project, plate);
-}
 
 export function cancelSlice() {
   clearTimeout(timer);
@@ -60,16 +54,19 @@ export function slicePlate(plate: string): Promise<PlateResult> {
       });
     })
     .then(
-      (exact): PlateResult => ({ key, exact, live: null, error: null }),
+      (exact): PlateResult => ({ key, exact, error: null }),
       (e: unknown): PlateResult => {
         if (e instanceof Cancelled || abort.signal.aborted) throw new Cancelled();
         const message = e instanceof Error ? e.message : String(e);
         const report = e instanceof SliceError ? e.report : null;
-        return { key, exact: null, live: null, error: { message, report } };
+        return { key, exact: null, error: { message, report } };
       },
     )
     .then((result) => {
-      store(plate, { ...result, live: app().results[plate]?.live ?? null });
+      const live = app().live[plate];
+      if (result.exact && live?.counted === key)
+        learn(live, result.exact, job.config, s.project.printer.preset, plate);
+      store(plate, result);
       return result;
     })
     .finally(() => {

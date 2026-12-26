@@ -1,7 +1,10 @@
 import { FEATURES, objectIds, signGcode } from '@alpaca/formats';
 import { z } from 'zod';
-import { duration, summarize } from '../engine/result.ts';
-import { cancelSlice, isFresh, slicePlate } from '../engine/slicing.ts';
+import { jobKey } from '../engine/job.ts';
+import { liveSettled } from '../engine/live.ts';
+import { isFresh, printedOn, shownPreview } from '../engine/preview.ts';
+import { duration, estimate, type Summary, summarize } from '../engine/result.ts';
+import { cancelSlice, slicePlate } from '../engine/slicing.ts';
 import { modelFile, projectFile } from '../project/export.ts';
 import { app, commit, itemsOn, notify, type PlateResult, set } from '../project/store.ts';
 import type { Plate } from '../project/types.ts';
@@ -24,6 +27,24 @@ function plateBy(number: number | undefined): { plate: Plate; number: number } {
   return { plate: project.plates[i], number: i + 1 };
 }
 
+const describe = (r: Summary) => ({
+  print_time: duration(r.seconds),
+  print_seconds: Math.round(r.seconds),
+  of_which_preparation_seconds: Math.round(r.prepareSeconds),
+  filament_g: round(r.grams),
+  filament_m: round(r.metres),
+  ...(r.cost ? { filament_cost: round(r.cost) } : {}),
+  ...(r.perFilament.length > 1
+    ? {
+        per_filament: r.perFilament.map((f) => ({ number: f.slot + 1, g: round(f.grams) })),
+        wasted_g: round(r.wasteGrams),
+        filament_changes: r.changes,
+      }
+    : {}),
+  layers: r.layers,
+  height_mm: round(r.height),
+});
+
 /** The result in words an agent (or the interface) can pass on. */
 export function describeResult(result: PlateResult) {
   if (result.error) return { ok: false as const, error: result.error.message };
@@ -31,23 +52,29 @@ export function describeResult(result: PlateResult) {
   const r = summarize(result.exact!, configOf(s.schema, s.catalog, s.project));
   return {
     ok: true as const,
-    print_time: duration(r.seconds),
-    print_seconds: Math.round(r.seconds),
-    of_which_preparation_seconds: Math.round(r.prepareSeconds),
-    filament_g: round(r.grams),
-    filament_m: round(r.metres),
-    ...(r.cost ? { filament_cost: round(r.cost) } : {}),
-    ...(r.perFilament.length > 1
-      ? {
-          per_filament: r.perFilament.map((f) => ({ number: f.slot + 1, g: round(f.grams) })),
-          wasted_g: round(r.wasteGrams),
-          filament_changes: r.changes,
-        }
-      : {}),
-    layers: r.layers,
-    height_mm: round(r.height),
+    ...describe(r),
     has_supports: r.supports,
     ...(r.warnings.length ? { warnings: r.warnings } : {}),
+  };
+}
+
+/** What is known of a plate: the exact result, or else the live engine's numbers. */
+function describePlate(plate: string) {
+  const s = loaded();
+  const result = s.results[plate];
+  const key = jobKey(s.project, plate);
+  if (result?.key === key) return { slice: describeResult(result) };
+  const live = s.live[plate];
+  const config = configOf(s.schema, s.catalog, s.project);
+  const guess =
+    live?.counted === key ? estimate(live, config, s.project.printer.preset, plate) : null;
+  if (!guess) return { slice: 'not sliced yet' };
+  return {
+    slice: 'not sliced yet',
+    estimate: {
+      ...describe(guess),
+      ...(guess.without.length ? { does_not_count: guess.without } : {}),
+    },
   };
 }
 
@@ -55,11 +82,12 @@ export const getProject = command({
   name: 'get_project',
   title: 'Look at the project',
   description:
-    'Returns the whole state: printer, quality, filaments, plates with their objects (id, name, size, position), changed settings and the slicing result. Call it first, and again whenever the user may have changed something.',
+    'Returns the whole state: printer, quality, filaments, plates with their objects (id, name, size, position), changed settings and the slicing result, or a quick estimate as long as the shown plate isn’t sliced. Call it first, and again whenever the user may have changed something.',
   input: z.object({}),
   effect: 'none',
   untrusted: true,
-  run() {
+  async run() {
+    await liveSettled();
     const s = loaded();
     const { project } = s;
     return {
@@ -83,22 +111,15 @@ export const getProject = command({
         };
       }),
       shown_plate: plateBy(undefined).number,
-      plates: project.plates.map((p, i) => {
-        const r = s.results[p.id];
-        return {
-          number: i + 1,
-          ...(p.name ? { name: p.name } : {}),
-          objects: itemsOn(project, p.id).map(describeItem),
-          ...(s.towers[p.id]
-            ? { prime_tower: { corner_mm: s.towers[p.id]!.position, fits: s.towers[p.id]!.fits } }
-            : {}),
-          slice: isFresh(p.id)
-            ? describeResult(r)
-            : r?.error
-              ? describeResult(r)
-              : 'not sliced yet',
-        };
-      }),
+      plates: project.plates.map((p, i) => ({
+        number: i + 1,
+        ...(p.name ? { name: p.name } : {}),
+        objects: itemsOn(project, p.id).map(describeItem),
+        ...(s.towers[p.id]
+          ? { prime_tower: { corner_mm: s.towers[p.id]!.position, fits: s.towers[p.id]!.fits } }
+          : {}),
+        ...describePlate(p.id),
+      })),
       selected: s.selection,
     };
   },
@@ -170,7 +191,7 @@ export const showLayers = command({
   name: 'show_layers',
   title: 'Show the layers',
   description:
-    'Switches the view to the sliced layers so that the user sees how the print is built up. `layer` or `height_mm` cuts the print open at that point. `color_by` colours lines by kind (feature), filament, speed, layer height, line width or layer time. Returns what is printed in the shown layer.',
+    'Switches the view to the sliced layers so that the user sees how the print is built up. `layer` or `height_mm` cuts the print open at that point. `color_by` colours lines by kind (feature), filament, speed, layer height, line width or layer time. Works without slicing first: a quick preview is shown until the exact layers are there. Returns what is printed in the shown layer.',
   input: z.object({
     layer: z.number().int().min(1).optional().describe('Topmost shown layer, starting at 1'),
     height_mm: z
@@ -189,16 +210,19 @@ export const showLayers = command({
   menu: {
     label: 'Show layers',
     keys: 'tab',
-    when: () => app().mode === 'prepare' && !!shownPath(),
+    when: () => app().mode === 'prepare' && !!shownPreview(),
   },
-  run({ layer, height_mm, from_layer, color_by, hide }) {
-    const path = shownPath();
-    if (!path) throw new Error('This plate isn’t sliced yet. Use slice first.');
-    const last = path.layerZ.length - 1;
+  async run({ layer, height_mm, from_layer, color_by, hide }) {
+    if (shownPreview()) set({ mode: 'preview' });
+    await liveSettled();
+    const preview = shownPreview();
+    if (!preview?.z.length)
+      throw new Error('There are no layers to show yet. Open a model first, or use slice.');
+    const last = preview.z.length - 1;
     let to: number | null | undefined;
     if (layer !== undefined) to = layer - 1;
     else if (height_mm !== undefined) {
-      to = path.layerZ.findIndex((z) => z >= height_mm - 1e-3);
+      to = Array.from(preview.z).findIndex((z) => z >= height_mm - 1e-3);
       if (to < 0) to = last;
     }
     if (to != null && to > last) throw new Error(`The print has ${last + 1} layers.`);
@@ -212,27 +236,16 @@ export const showLayers = command({
         ...(hide ? { hidden: hide } : {}),
       };
     });
-    const shown = app().layers.to ?? last;
-    const kinds = new Set<string>();
-    for (let i = path.layerStart[shown]; i < path.layerStart[shown + 1]; i++)
-      kinds.add(FEATURES[path.feature[i]]);
-    kinds.delete('Travel');
+    const shown = Math.min(app().layers.to ?? last, last);
     return {
       layer: shown + 1,
       of: last + 1,
-      height_mm: round(path.layerZ[shown]),
-      printed_here: [...kinds],
+      height_mm: round(preview.z[shown]),
+      printed_here: printedOn(preview, shown),
+      exact: isFresh(app().plate),
     };
   },
 });
-
-/** What the preview shows: the exact result, or the live one until that is there. */
-export function shownPath() {
-  const s = app();
-  const r = s.results[s.plate];
-  if (!r) return null;
-  return isFresh(s.plate) ? r.exact!.toolpath : (r.live ?? r.exact?.toolpath ?? null);
-}
 
 const FORMATS = ['gcode.3mf', 'gcode', 'project', 'stl'] as const;
 

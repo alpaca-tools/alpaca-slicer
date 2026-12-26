@@ -1,5 +1,6 @@
 /** Puts a slice into words and numbers for the interface and for agents. */
 import { FEATURES, type SliceStats, wasteOf } from '@alpaca/formats';
+import type { LiveNumbers, LiveResult } from '../project/store.ts';
 import { num } from '../settings/values.ts';
 import type { Config, SliceResult } from './types.ts';
 
@@ -63,6 +64,100 @@ export function summarize(result: SliceResult, config: Config): Summary {
   cache.set(result, s);
   return s;
 }
+
+/** How far the live numbers were off the last time, and how long the printer prepares itself. */
+const learned = new Map<string, { seconds: number; grams: number }>();
+const preparing = new Map<string, number>();
+/** What Bambu printers take on average before the first layer. */
+const PREPARE = 375;
+
+/** What the live engine leaves out has a different share on every plate; the rest depends on the printer. */
+const lesson = (printer: string, plate: string, missing: string[]) =>
+  missing.length ? [printer, plate, ...missing].join('|') : printer;
+
+/** Orca's time includes what printers do between layers, and moves the live engine doesn't have. */
+const usual = (n: LiveNumbers) => n.seconds * 1.13 + n.layers * 0.4;
+
+const weightOf = (n: LiveNumbers, config: Config) =>
+  n.volume.map(
+    (v, t) =>
+      (v / 1000) *
+      num(config.filament_density, t, 1.24) *
+      (num(config.filament_flow_ratio, t, 1) || 1),
+  );
+
+/** Compares an exact result with the live numbers for the same state. */
+export function learn(
+  live: LiveResult,
+  exact: SliceResult,
+  config: Config,
+  printer: string,
+  plate: string,
+) {
+  if (!live.numbers) return;
+  const s = summarize(exact, config);
+  preparing.set(printer, s.prepareSeconds);
+  const grams = sum(weightOf(live.numbers, config));
+  const seconds = usual(live.numbers);
+  if (seconds > 0 && grams > 0)
+    learned.set(lesson(printer, plate, missingIn(live)), {
+      seconds: (s.seconds - s.prepareSeconds) / seconds,
+      grams: s.grams / grams,
+    });
+}
+
+const missingIn = (live: LiveResult) => [
+  ...live.missing,
+  ...(live.numbers?.changes ? ['filament changes'] : []),
+];
+
+export interface Estimate extends Summary {
+  /** What it doesn't count. */
+  without: string[];
+}
+
+/** The live numbers in the form of a result. */
+export function estimate(
+  live: LiveResult,
+  config: Config,
+  printer: string,
+  plate: string,
+): Estimate | null {
+  const n = live.numbers;
+  if (!n) return null;
+  const missing = missingIn(live);
+  const known = learned.get(lesson(printer, plate, missing));
+  const base = known ?? learned.get(printer) ?? { seconds: 1, grams: 1 };
+  const grams = weightOf(n, config).map((g) => g * base.grams);
+  const metres = grams.map((g, t) => {
+    const area = (Math.PI / 4) * num(config.filament_diameter, t, 1.75) ** 2;
+    return g / num(config.filament_density, t, 1.24) / area;
+  });
+  const prepareSeconds = preparing.get(printer) ?? PREPARE;
+  return {
+    seconds: usual(n) * base.seconds + prepareSeconds,
+    prepareSeconds,
+    layers: n.layers,
+    height: n.height,
+    grams: sum(grams),
+    metres: sum(metres),
+    cost: sum(grams.map((g, t) => (g / 1000) * num(config.filament_cost, t))),
+    perFilament: grams.flatMap((g, slot) =>
+      g > 0 ? [{ slot, grams: g, metres: metres[slot] }] : [],
+    ),
+    wasteGrams: 0,
+    changes: n.changes,
+    supports: n.supports,
+    warnings: [],
+    without: known ? [] : missing.filter((m) => m !== 'fuzzy skin' && m !== 'painted colours'),
+  };
+}
+
+/** "supports", "supports and the raft", … */
+export const listed = (names: string[]): string =>
+  names.length < 2
+    ? names.join()
+    : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
 
 export function duration(seconds: number): string {
   const m = Math.round(seconds / 60);

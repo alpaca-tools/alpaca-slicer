@@ -5,15 +5,13 @@
  *
  * --mixed allows filaments with different nozzle temperatures on one plate.
  */
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { tool } from '../apps/web/src/engine/core.ts';
 import { jobFor, printed } from '../apps/web/src/engine/job.ts';
 import { placeTower } from '../apps/web/src/engine/tower.ts';
-import { addModelFile, bedOf, projectFrom } from '../apps/web/src/project/import.ts';
-import { readModel } from '../apps/web/src/project/read.ts';
 import { parseGcode, wasteOf } from '../packages/formats/src/index.ts';
-import { defaultSetup, loadCatalog, loadEngine, runSlice } from './node-engine.ts';
+import { loadCatalog, loadEngine, openProject, runSlice } from './node-engine.ts';
 
 const args = process.argv.slice(2);
 const mt = args.includes('--mt');
@@ -36,15 +34,7 @@ process.on('uncaughtException', (e) => {
 });
 for (const path of paths) {
   t = performance.now();
-  const file = readModel(basename(path), new Uint8Array(readFileSync(path)));
-  if (args.includes('--defaults')) file.settings = null;
-  const setup = defaultSetup(schema, catalog);
-  const { project, otherPrinter } = projectFrom(file, basename(path), schema, catalog, setup);
-  if (!file.settings) {
-    const bed = bedOf(catalog.values('machine', setup.printer.preset));
-    project.items = [];
-    project.items = addModelFile(project, file, project.plates[0].id, bed).added;
-  }
+  const { project, otherPrinter } = openProject(path, schema, catalog, args.includes('--defaults'));
   console.log(`\n${basename(path)}: read in ${ms(t)}`);
   if (otherPrinter) console.log(`  made for ${otherPrinter}`);
   console.log(`  ${project.printer.preset} | ${project.process.preset}`);

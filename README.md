@@ -18,9 +18,10 @@
 </p>
 
 Your print is one sentence: _Print on A1 in PLA Basic with 0.20 mm layers, 2 walls, 15 % grid infill, no
-supports and a brim if needed._ Click a word to change it. The print is sliced again while you look at it.
+supports and a brim if needed._ Click a word to change it, and the layers follow at once. That is a quick
+preview; the exact slice replaces it a moment later, and only that one goes to your printer.
 
-Behind the sentence works the engine of [OrcaSlicer](https://github.com/OrcaSlicer/OrcaSlicer), compiled
+The exact slice comes from the engine of [OrcaSlicer](https://github.com/OrcaSlicer/OrcaSlicer), compiled
 for the browser, with all of its settings. They stay out of the way until you search for them.
 
 Your models never leave your computer. There is no account and no upload, and after the first visit it
@@ -54,9 +55,10 @@ await alpaca.run('slice');
 
 ## How fast it is
 
-A second visit is ready in half a second, a model with 250,000 triangles appears in 0.2 seconds, and a small
-storage bin is sliced in one to two seconds on an Apple M1 Pro. The filament it needs is within 0.3 % of what
-Bambu Studio says for the same project. [All measurements](docs/performance.md), with the known differences.
+On an Apple M1 Pro a second visit is ready in half a second, and a model with 250,000 triangles appears in 0.2
+seconds. After a change, the quick preview shows all layers of a Benchy in 0.05 to 0.25 seconds, and the exact
+slice takes about 1.5. The filament is within 0.3 % of what Bambu Studio says for the same project.
+[All measurements](docs/performance.md), with the known differences.
 
 ## Run it yourself
 

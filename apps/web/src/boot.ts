@@ -1,6 +1,7 @@
 /** Loads the settings catalog, puts the last setup in place and starts the engine. */
 
 import { lastSetup } from './commands/settings.ts';
+import { startLive } from './engine/live.ts';
 import { startSlicing } from './engine/slicing.ts';
 import type { Schema } from './engine/types.ts';
 import { restore, startAutosave } from './project/autosave.ts';
@@ -61,6 +62,7 @@ export async function boot() {
     const project = usable ? old : fresh;
     set({ schema, catalog, project, plate: project.plates[0].id, ready: true });
     startAutosave();
+    startLive();
     startSlicing();
   } catch (e) {
     console.error(e);

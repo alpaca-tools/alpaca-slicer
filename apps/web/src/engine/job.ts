@@ -61,11 +61,20 @@ export function jobFor(
   };
 }
 
+const keys = new WeakMap<Project, Map<string, string>>();
+
 /** Two states with the same key give the same G-code. Meshes never change, so their ids stand for them. */
 export function jobKey(project: Project, plate: string): string {
-  const { printer, process, filaments, bedType } = project;
-  const p = project.plates.find((x) => x.id === plate);
-  const items = printed(project, plate).map(({ id, plate, ...rest }) => rest);
-  const mixed = !!project.mixedTemperatures;
-  return JSON.stringify([printer, process, filaments, bedType, p?.events, p?.tower, mixed, items]);
+  const known = keys.get(project) ?? new Map<string, string>();
+  keys.set(project, known);
+  let key = known.get(plate);
+  if (key === undefined) {
+    const { printer, process, filaments, bedType } = project;
+    const p = project.plates.find((x) => x.id === plate);
+    const items = printed(project, plate).map(({ id, plate, ...rest }) => rest);
+    const mixed = !!project.mixedTemperatures;
+    key = JSON.stringify([printer, process, filaments, bedType, p?.events, p?.tower, mixed, items]);
+    known.set(plate, key);
+  }
+  return key;
 }

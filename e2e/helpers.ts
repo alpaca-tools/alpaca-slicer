@@ -60,6 +60,10 @@ export async function open(page: Page, file: ReturnType<typeof cube>) {
   await page.getByText('Print on').waitFor();
 }
 
+/** The exact result. Until it is there, the sentence says "about". */
+export const sliced = (page: Page) =>
+  page.getByText(/^Takes (?!about)/).waitFor({ timeout: 60_000 });
+
 export const run = (page: Page, name: string, input: unknown = {}): Promise<any> =>
   page.evaluate(([n, i]) => (window as any).alpaca.run(n, i), [name, input] as const);
 

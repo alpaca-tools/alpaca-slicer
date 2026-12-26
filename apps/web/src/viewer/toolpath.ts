@@ -3,8 +3,10 @@
  * camera, which the vertex shader builds from the move's start, end, width and height. Moves inside the
  * print are only drawn for the layers just below the cut: deeper ones are hidden anyway.
  */
-import { FEATURES, type FeatureName, type Toolpath, TRAVEL } from '@alpaca/formats';
+import { FEATURES, type FeatureName, TRAVEL } from '@alpaca/formats';
 import * as THREE from 'three';
+import type { PathPiece, Preview } from '../engine/preview.ts';
+import type { Colorizer } from './colors.ts';
 
 const INSIDE = new Set<FeatureName>([
   'Inner wall',
@@ -30,6 +32,17 @@ interface Group {
   buffer: THREE.InstancedInterleavedBuffer;
   colorBuffer: THREE.InstancedInterleavedBuffer;
   mesh: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.ShaderMaterial>;
+  /** The first shown line and how many. */
+  first: number;
+  count: number;
+}
+
+/** A piece of the print on the graphics card. */
+interface View {
+  piece: PathPiece;
+  groups: Group[];
+  /** Key of the colours that it has. */
+  painted: string;
 }
 
 /** Four corners per face: along the move, across it, upwards. The face's own axis is 0 here. */
@@ -99,8 +112,8 @@ void main() {
 
 export class ToolpathView {
   readonly object = new THREE.Group();
-  private path: Toolpath | null = null;
-  private groups: Group[] = [];
+  private preview: Preview | null = null;
+  private views: View[] = [];
   private hiddenKey = '';
   private uniforms = { topZ: { value: 0 }, focus: { value: 0 } };
   private material = new THREE.ShaderMaterial({
@@ -113,33 +126,43 @@ export class ToolpathView {
 
   /** Lines on the graphics card, for measurements. */
   get lines(): number {
-    return this.groups.reduce((n, g) => n + g.moves.length, 0);
+    return this.views.reduce((n, v) => v.groups.reduce((m, g) => m + g.moves.length, n), 0);
   }
 
-  setPath(path: Toolpath | null, hidden: readonly string[]) {
+  /** Only pieces that are new are built. Says whether anything changed. */
+  setPreview(preview: Preview | null, hidden: readonly string[]): boolean {
     const key = hidden.join();
-    if (path === this.path && key === this.hiddenKey) return false;
-    this.clear();
-    this.path = path;
-    this.hiddenKey = key;
-    if (!path) return true;
+    if (preview === this.preview && key === this.hiddenKey) return false;
+    const same = key === this.hiddenKey;
+    const gone = new Map(this.views.map((v) => [v.piece, v]));
     const hide = new Set(hidden);
     // 0: hidden or no line, 1: outside, 2: inside, 3: travel
     const kinds: number[] = FEATURES.map((f, i) =>
       hide.has(f) ? 0 : i === TRAVEL ? 3 : INSIDE.has(f) ? 2 : 1,
     );
-    for (const kind of [1, 2, 3]) {
-      if (kinds.includes(kind)) this.build(path, kinds, kind);
-    }
+    this.views = (preview?.pieces ?? []).map((piece) => {
+      const old = same ? gone.get(piece) : undefined;
+      if (old) {
+        gone.delete(piece);
+        return old;
+      }
+      const groups = [1, 2, 3].flatMap((k) =>
+        kinds.includes(k) ? this.build(piece, kinds, k) : [],
+      );
+      return { piece, groups, painted: '' };
+    });
+    for (const v of gone.values()) this.drop(v);
+    this.preview = preview;
+    this.hiddenKey = key;
     return true;
   }
 
-  private build(path: Toolpath, kinds: number[], kind: number) {
+  private build({ path }: PathPiece, kinds: number[], kind: number): Group[] {
     const { positions: p, feature, layerStart } = path;
     const layers = layerStart.length - 1;
     let n = 0;
     for (let i = layerStart[0]; i < path.count; i++) if (kinds[feature[i]] === kind) n++;
-    if (!n) return;
+    if (!n) return [];
     const data = new Float32Array(n * STRIDE);
     const moves = new Uint32Array(n);
     const starts = new Uint32Array(layers + 1);
@@ -170,59 +193,84 @@ export class ToolpathView {
     mesh.frustumCulled = false;
     this.object.add(mesh);
     const colors = new Uint8Array(n * 4);
-    this.groups.push({
-      data,
-      colors,
-      moves,
-      starts,
-      inside: kind === 2,
-      buffer: new THREE.InstancedInterleavedBuffer(data, STRIDE, 1),
-      colorBuffer: new THREE.InstancedInterleavedBuffer(colors, 4, 1),
-      mesh,
-    });
+    return [
+      {
+        data,
+        colors,
+        moves,
+        starts,
+        inside: kind === 2,
+        buffer: new THREE.InstancedInterleavedBuffer(data, STRIDE, 1),
+        colorBuffer: new THREE.InstancedInterleavedBuffer(colors, 4, 1),
+        mesh,
+        first: -1,
+        count: 0,
+      },
+    ];
   }
 
-  /** `colorOf` gives 0xRRGGBB for a move. */
-  setColors(colorOf: (path: Toolpath, move: number) => number) {
-    if (!this.path) return;
-    for (const g of this.groups) {
-      const { colors, moves } = g;
-      for (let k = 0; k < moves.length; k++) {
-        const c = colorOf(this.path, moves[k]);
-        colors[k * 4] = c >> 16;
-        colors[k * 4 + 1] = (c >> 8) & 255;
-        colors[k * 4 + 2] = c & 255;
+  setColors(colors: Colorizer) {
+    for (const v of this.views) {
+      if (v.painted === colors.key) continue;
+      v.painted = colors.key;
+      const { path } = v.piece;
+      for (const { colors: rgb, moves, colorBuffer } of v.groups) {
+        for (let k = 0; k < moves.length; k++) {
+          const c = colors.of(path, moves[k]);
+          rgb[k * 4] = c >> 16;
+          rgb[k * 4 + 1] = (c >> 8) & 255;
+          rgb[k * 4 + 2] = c & 255;
+        }
+        colorBuffer.needsUpdate = true;
       }
-      g.colorBuffer.needsUpdate = true;
     }
   }
 
   /** Shows layers from..to and, of the last one, the given share of its moves. */
   setRange(from: number, to: number | null, progress: number, fromBelow: boolean) {
-    const path = this.path;
-    if (!path) return;
-    const last = path.layerStart.length - 2;
+    const { preview } = this;
+    if (!preview?.z.length) return;
+    const last = preview.z.length - 1;
     const top = Math.min(to ?? last, last);
-    const cut =
-      path.layerStart[top] +
-      Math.ceil((path.layerStart[top + 1] - path.layerStart[top]) * Math.min(1, progress));
-    this.uniforms.topZ.value = path.layerZ[top];
+    const bottom = Math.min(from, top);
+    this.uniforms.topZ.value = preview.z[top];
     this.uniforms.focus.value = top < last || progress < 1 ? 1 : 0;
-    for (const g of this.groups) {
-      let first = Math.min(from, top);
-      let end = top + 1;
-      if (g.inside && end - first > DEPTH) {
-        if (fromBelow) end = first + DEPTH;
-        else first = end - DEPTH;
+
+    // The pieces that hold the top layer show its moves one after the other.
+    const movesOf = ({ piece: { first, path } }: View): number =>
+      (path.layerStart[top - first + 1] ?? 0) - (path.layerStart[top - first] ?? 0);
+    const here = this.views.filter((v) => movesOf(v) > 0);
+    let left = Math.ceil(here.reduce((n, v) => n + movesOf(v), 0) * Math.min(1, progress));
+    const cuts = new Map<View, number>();
+    for (const v of here) {
+      const take = Math.min(left, movesOf(v));
+      cuts.set(v, v.piece.path.layerStart[top - v.piece.first] + take);
+      left -= take;
+    }
+
+    for (const v of this.views) {
+      const { first, path } = v.piece;
+      const own = (layer: number) => Math.min(Math.max(layer - first, 0), path.layerZ.length);
+      const cut = cuts.get(v);
+      for (const g of v.groups) {
+        let a = bottom;
+        let b = top + 1;
+        if (g.inside && b - a > DEPTH) {
+          if (fromBelow) b = a + DEPTH;
+          else a = b - DEPTH;
+        }
+        const start = g.starts[own(a)];
+        let end = g.starts[own(b)];
+        if (b > top && cut !== undefined) end = lowerBound(g.moves, cut, start, end);
+        this.show(g, start, Math.max(0, end - start));
       }
-      const a = g.starts[first];
-      let b = g.starts[end];
-      if (end > top) b = lowerBound(g.moves, cut, a, b);
-      this.show(g, a, Math.max(0, b - a));
     }
   }
 
   private show(g: Group, first: number, count: number) {
+    if (g.first === first && g.count === count) return;
+    g.first = first;
+    g.count = count;
     const geometry = g.mesh.geometry;
     g.mesh.visible = count > 0;
     geometry.instanceCount = count;
@@ -237,17 +285,15 @@ export class ToolpathView {
     );
   }
 
-  clear() {
-    for (const g of this.groups) {
+  private drop(v: View) {
+    for (const g of v.groups) {
       this.object.remove(g.mesh);
       g.mesh.geometry.dispose();
     }
-    this.groups = [];
-    this.path = null;
   }
 
   dispose() {
-    this.clear();
+    this.setPreview(null, []);
     this.material.dispose();
   }
 }

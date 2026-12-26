@@ -12,8 +12,31 @@ export interface PlateResult {
   /** What was sliced; a result for an older state is replaced as soon as the new one is there. */
   key: string;
   exact: SliceResult | null;
-  live: import('@alpaca/formats').Toolpath | null;
   error: { message: string; report: SliceReport | null } | null;
+}
+
+/** What the live engine adds up, before it is matched with exact results. */
+export interface LiveNumbers {
+  seconds: number;
+  layers: number;
+  height: number;
+  /** mm³ for each filament. */
+  volume: number[];
+  /** Changes of filament. */
+  changes: number;
+  /** Supports are among what is printed. */
+  supports: boolean;
+}
+
+export interface LiveResult {
+  /** The state of the project that it belongs to. */
+  key: string;
+  preview: import('../engine/preview.ts').Preview;
+  numbers: LiveNumbers | null;
+  /** The state that the numbers belong to. */
+  counted: string;
+  /** What only the exact result shows, in words. */
+  missing: string[];
 }
 
 export interface Paint {
@@ -49,6 +72,7 @@ export interface State {
   progress: number;
   hidden: string[];
   results: Record<string, PlateResult>;
+  live: Record<string, LiveResult | undefined>;
   /** The prime tower of each plate that prints one. */
   towers: Record<string, import('../engine/tower.ts').Tower | null>;
   job: { plate: string; percent: number; message: string } | null;
@@ -90,6 +114,7 @@ export const useApp = create<State>(() => ({
   progress: 1,
   hidden: ['Travel'],
   results: {},
+  live: {},
   towers: {},
   job: null,
   engine: 'loading',

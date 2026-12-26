@@ -1,9 +1,10 @@
 /** The layer view: a slider along the height, and what the colours mean. */
-import { FEATURES, type Toolpath } from '@alpaca/formats';
+import { FEATURES } from '@alpaca/formats';
 import { useRef } from 'react';
-import { showLayers, showModel, shownPath } from '../commands/print.ts';
+import { showLayers, showModel } from '../commands/print.ts';
 import { act } from '../commands/registry.ts';
-import { duration } from '../engine/result.ts';
+import { isFresh, kindsIn, type Preview, shownPreview } from '../engine/preview.ts';
+import { duration, listed } from '../engine/result.ts';
 import { type ColorBy, set, useApp } from '../project/store.ts';
 import { FEATURE_COLORS, hex, ramp, scaleOf } from '../viewer/colors.ts';
 import { Options, Pop } from './bits.tsx';
@@ -11,7 +12,7 @@ import { shortFilament } from './use.ts';
 
 export function ViewSwitch() {
   const mode = useApp((s) => s.mode);
-  const has = useApp((s) => !!s.results[s.plate]?.exact || !!s.results[s.plate]?.live);
+  const has = useApp((s) => !!shownPreview(s));
   if (!has) return null;
   return (
     <Options
@@ -36,29 +37,30 @@ const COLORS: Array<[ColorBy, string]> = [
   ['width', 'Line width'],
 ];
 
-const kinds = new WeakMap<Toolpath, { features: Set<number>; tools: Set<number> }>();
-/** Looked up once per result: a print has millions of moves, and the legend is drawn for every layer. */
-function kindsIn(path: Toolpath) {
-  let found = kinds.get(path);
-  if (!found) {
-    found = { features: new Set(path.feature), tools: new Set(path.tool) };
-    kinds.set(path, found);
-  }
-  return found;
+/** Says that the live preview is not the last word, and what it leaves out. */
+function Note() {
+  const live = useApp((s) => (isFresh(s.plate, s) ? undefined : s.live[s.plate]));
+  if (!live) return null;
+  return (
+    <p>
+      Quick preview.{' '}
+      {live.missing.length
+        ? `Only the exact one shows ${listed(live.missing)}.`
+        : 'The exact one follows.'}
+    </p>
+  );
 }
 
-function Legend() {
+function Legend({ preview }: { preview: Preview }) {
   const by = useApp((s) => s.colorBy);
   const hidden = useApp((s) => s.hidden);
   const project = useApp((s) => s.project);
-  const path = shownPath();
-  if (!path) return null;
   const name = COLORS.find(([id]) => id === by)![1];
   const toggle = (f: string) =>
     set({ hidden: hidden.includes(f) ? hidden.filter((h) => h !== f) : [...hidden, f] });
   let body = null;
   if (by === 'feature') {
-    const used = kindsIn(path).features;
+    const used = kindsIn(preview).features;
     body = (
       <ul>
         {FEATURES.map((f, i) =>
@@ -74,7 +76,7 @@ function Legend() {
       </ul>
     );
   } else if (by === 'filament') {
-    const used = kindsIn(path).tools;
+    const used = kindsIn(preview).tools;
     body = (
       <ul>
         {project.filaments.map((f, i) =>
@@ -90,7 +92,7 @@ function Legend() {
       </ul>
     );
   } else {
-    const s = scaleOf(path, by);
+    const s = scaleOf(preview, by);
     const show = (v: number) => (by === 'time' ? duration(v) : `${Number(v.toFixed(2))} ${s.unit}`);
     const stops = Array.from({ length: 9 }, (_, i) => hex(ramp(i / 8)));
     body = (
@@ -117,6 +119,7 @@ function Legend() {
         )}
       </Pop>
       {body}
+      <Note />
     </div>
   );
 }
@@ -125,11 +128,11 @@ export function LayerSlider() {
   const mode = useApp((s) => s.mode);
   const layers = useApp((s) => s.layers);
   const progress = useApp((s) => s.progress);
-  useApp((s) => s.results);
-  const path = shownPath();
+  const preview = useApp(shownPreview);
   const track = useRef<HTMLDivElement>(null);
-  if (mode !== 'preview' || !path) return null;
-  const last = path.layerZ.length - 1;
+  if (mode !== 'preview' || !preview?.z.length) return null;
+  const { z } = preview;
+  const last = z.length - 1;
   const top = Math.min(layers.to ?? last, last);
   const from = Math.min(layers.from, top);
   const at = (n: number) => `${(n / Math.max(1, last)) * 100}%`;
@@ -180,14 +183,14 @@ export function LayerSlider() {
       aria-valuemin={1}
       aria-valuemax={last + 1}
       aria-valuenow={n + 1}
-      aria-valuetext={`Layer ${n + 1} of ${last + 1}, ${path.layerZ[n].toFixed(2)} mm`}
+      aria-valuetext={`Layer ${n + 1} of ${last + 1}, ${z[n].toFixed(2)} mm`}
       style={{ bottom: at(n) }}
       onPointerDown={drag(which)}
       onKeyDown={keys(which, n)}
     >
       {which === 'top' && (
         <span>
-          <b>{path.layerZ[n].toFixed(2)}</b> mm
+          <b>{z[n].toFixed(2)}</b> mm
           <small>
             {n + 1} of {last + 1}
           </small>
@@ -197,7 +200,7 @@ export function LayerSlider() {
   );
   return (
     <>
-      <Legend />
+      <Legend preview={preview} />
       <div className="layers">
         <div ref={track} className="track" onPointerDown={drag('top')}>
           <div className="range" style={{ bottom: at(from), top: `calc(100% - ${at(top)})` }} />

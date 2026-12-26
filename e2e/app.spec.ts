@@ -1,13 +1,12 @@
 import { readFileSync } from 'node:fs';
 import { expect } from '@playwright/test';
 import { strFromU8, unzipSync } from 'fflate';
-import { cube, open, run, start, table, test } from './helpers.ts';
+import { cube, open, run, sliced, start, table, test } from './helpers.ts';
 
 test('opens a file, slices it with threads and saves it for the printer', async ({ page }) => {
   await start(page);
   await open(page, cube());
-  const takes = page.getByText(/^Takes/);
-  await takes.waitFor({ timeout: 60_000 });
+  await sliced(page);
   expect(await page.evaluate(() => crossOriginIsolated)).toBe(true);
 
   await page.getByRole('radio', { name: 'Layers' }).click();
@@ -28,7 +27,7 @@ test('opens a file, slices it with threads and saves it for the printer', async 
 test('a changed word changes the print', async ({ page }) => {
   await start(page);
   await open(page, table());
-  await page.getByText(/^Takes/).waitFor({ timeout: 60_000 });
+  await sliced(page);
   const before = await run(page, 'slice');
   await page.getByRole('button', { name: 'no supports' }).click();
   await page.getByRole('radio', { name: /^Tree/ }).click();
@@ -44,12 +43,12 @@ test('a changed word changes the print', async ({ page }) => {
 test('starts and slices offline on the second visit', async ({ page, context }) => {
   await start(page);
   await open(page, cube());
-  await page.getByText(/^Takes/).waitFor({ timeout: 60_000 });
+  await sliced(page);
   await page.waitForTimeout(1500); // The project is kept a moment after each change.
   await context.setOffline(true);
   await page.reload();
   await page.getByRole('button', { name: 'cube' }).waitFor();
-  await page.getByText(/^Takes/).waitFor({ timeout: 60_000 });
+  await sliced(page);
   expect(await page.evaluate(() => crossOriginIsolated)).toBe(true);
 });
 
@@ -59,9 +58,41 @@ test.describe('without a service worker', () => {
     await start(page);
     expect(await page.evaluate(() => crossOriginIsolated)).toBe(false);
     await open(page, cube());
-    const sliced = await run(page, 'slice');
-    expect(sliced).toMatchObject({ ok: true, layers: 100 });
+    const result = await run(page, 'slice');
+    expect(result).toMatchObject({ ok: true, layers: 100 });
   });
+});
+
+test('shows a change at once and the exact result afterwards', async ({ page }) => {
+  // Holds the exact engine back, so that only the quick one can answer.
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(/engine\/.*\.wasm/, async (route) => {
+    await held;
+    await route.continue();
+  });
+  await start(page);
+  await open(page, table());
+  await expect(page.getByText(/^Takes about .* min and .* g\.$/)).toBeVisible();
+  await page.getByRole('radio', { name: 'Layers' }).click();
+  await expect(page.getByText('70 of 70')).toBeVisible();
+  await expect(page.getByText('Quick preview. The exact one follows.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Support', exact: true })).toBeHidden();
+
+  await page.getByRole('button', { name: 'no supports' }).click();
+  await page.getByRole('radio', { name: /^Tree/ }).click();
+  await expect(page.getByText(/not counting supports\.$/)).toBeVisible();
+  await expect(page.getByText('Only the exact one shows supports.')).toBeVisible();
+  await run(page, 'change_settings', { settings: { support_type: 'normal(auto)' } });
+  await expect(page.getByRole('button', { name: 'Support', exact: true })).toBeVisible();
+  await expect(page.getByText('Quick preview. The exact one follows.')).toBeVisible();
+
+  release();
+  await sliced(page);
+  await expect(page.getByText(/Quick preview/)).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Support', exact: true })).toBeVisible();
 });
 
 test('offers its commands to agents', async ({ page }) => {
@@ -91,6 +122,6 @@ test('offers its commands to agents', async ({ page }) => {
   expect(wrong).toMatchObject({ error: true });
   expect(wrong.text).toContain('wall_loops');
   await call('slicer_change_settings', { settings: { wall_loops: 3 } });
-  const sliced = JSON.parse((await call('slicer_slice')).text);
-  expect(sliced).toMatchObject({ ok: true, layers: 100 });
+  const result = JSON.parse((await call('slicer_slice')).text);
+  expect(result).toMatchObject({ ok: true, layers: 100 });
 });
