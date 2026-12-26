@@ -3,6 +3,7 @@ import '@fontsource-variable/recursive/casl.css';
 import './ui/style.css';
 import { startAgent } from './agent/webmcp.ts';
 import { boot } from './boot.ts';
+import './commands/cut.ts';
 import './commands/objects.ts';
 import './commands/parts.ts';
 import './commands/print.ts';

@@ -1,5 +1,6 @@
 /** Appears when something is selected: what it is, and what can be done with it. */
 
+import { cutting, startCutting } from '../commands/cut.ts';
 import {
   deleteObjects,
   duplicateObjects,
@@ -22,6 +23,7 @@ import { set, useApp } from '../project/store.ts';
 import type { Item, Vec3 } from '../project/types.ts';
 import { HELPERS } from '../viewer/model.ts';
 import { NumberField, Pop } from './bits.tsx';
+import { CutBar } from './CutBar.tsx';
 import { OwnSettings, ownCount } from './OwnSettings.tsx';
 import { PaintBar } from './PaintBar.tsx';
 import { Filaments, PartBar, PartList } from './PartBar.tsx';
@@ -167,6 +169,7 @@ export function ObjectTools() {
     );
   const one = items.length === 1 ? items[0] : null;
   if (one && tool === 'paint') return <PaintBar item={one} />;
+  if (one && cutting()) return <CutBar item={one} />;
   const part = one?.parts.find((p) => p.id === chosen);
   if (one && part) return <PartBar item={one} part={part} />;
   const { filaments, plates } = project;
@@ -272,6 +275,9 @@ export function ObjectTools() {
               )}
               {one && (
                 <>
+                  <button type="button" onClick={() => act(startCutting({}).then(close))}>
+                    <span>Cut in two</span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => act(splitObject({ objects: [one.id] }).then(close))}

@@ -2,20 +2,23 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
+import { cutFace, cutRange, cutting, moveCut, placeConnectors, turnCut } from '../commands/cut.ts';
 import { layFlat, movePrimeTower, placeObject, selectObjects } from '../commands/objects.ts';
 import { placePart } from '../commands/parts.ts';
 import { act } from '../commands/registry.ts';
 import { colorByOf, shownPreview } from '../engine/preview.ts';
 import { type Frame, frameOf, reframed } from '../project/frame.ts';
 import { type Bed, bedOf } from '../project/import.ts';
-import { getMesh, itemBox, matrixOf } from '../project/meshes.ts';
+import { getMesh, itemBox, matrixOf, rotationBetween } from '../project/meshes.ts';
+import { type Place, partAt } from '../project/section.ts';
 import { shapeOf } from '../project/shapes.ts';
-import { app, itemsOn, type State, set, settle, useApp } from '../project/store.ts';
+import { app, itemsOn, notify, type State, set, settle, useApp } from '../project/store.ts';
 import type { Item, Part, Quat, Vec3 } from '../project/types.ts';
 import { configOf } from '../settings/edit.ts';
 import { num } from '../settings/values.ts';
 import { BedView } from './bed.ts';
 import { colorizer } from './colors.ts';
+import { CutView } from './cut.ts';
 import { type Grip, Grips } from './grips.ts';
 import { addLights, BARE, bandsOf, colorOf, inksOf, type Look } from './model.ts';
 import { Painter } from './painter.ts';
@@ -57,6 +60,10 @@ const pull = (value: number, places: number[], reach: number): number | null =>
 
 const solids = (item: Item) => item.parts.filter((p) => p.type === 'part').length;
 
+/** The rings for turning: red, green and blue for x, y and z, and yellow for the one in hand. */
+const RINGS = ['#e5566d', '#2fae7a', '#4a86f0'] as const;
+const HELD = '#ffc53d';
+
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 const night = matchMedia('(prefers-color-scheme: dark)');
 
@@ -91,6 +98,7 @@ export class Viewer {
   private painter = new Painter(this);
   private stroking = false;
   private grips: Grips;
+  private cutter: CutView;
   private ray = new THREE.Raycaster();
   private dirty = true;
   private frame = 0;
@@ -119,9 +127,11 @@ export class Viewer {
       canvas,
       antialias: true,
       alpha: true,
+      stencil: true,
       powerPreference: 'high-performance',
     });
     this.renderer.setClearColor(0, 0);
+    this.renderer.localClippingEnabled = true;
     this.camera.up.set(0, 0, 1);
     addLights(this.scene, this.camera);
     this.brackets.renderOrder = 3;
@@ -166,6 +176,18 @@ export class Viewer {
       drop: () => this.leavePart(),
       nudge: (grip, by) => this.nudge(grip, by),
     });
+    this.cutter = new CutView(canvas, {
+      take: (e) => this.takeCut(e),
+      drag: (e) => this.slideCut(e),
+      drop: () => {
+        this.sliding = null;
+      },
+      nudge: (by) => {
+        const item = cutting();
+        if (item) moveCut(cutRange(item, app().cut).at + by);
+      },
+    });
+    this.scene.add(this.cutter.object);
 
     const on = <K extends keyof HTMLElementEventMap>(
       type: K,
@@ -180,7 +202,10 @@ export class Viewer {
     on('pointerup', (e) => this.up(e));
     on('pointercancel', () => this.cancelDrag());
     on('pointerleave', () => this.leave());
-    on('dblclick', (e) => app().tool !== 'paint' && !this.enter(e) && this.lookAt());
+    on('dblclick', (e) => {
+      const { tool } = app();
+      if (tool !== 'paint' && tool !== 'cut' && !this.enter(e)) this.lookAt();
+    });
     const resize = new ResizeObserver(() => this.resize());
     resize.observe(canvas);
     const dusk = () => {
@@ -209,6 +234,7 @@ export class Viewer {
     for (const f of this.stop) f();
     this.turn.dispose();
     this.grips.dispose();
+    this.cutter.dispose();
     this.controls.dispose();
     this.paths.dispose();
     this.tower.dispose();
@@ -234,8 +260,11 @@ export class Viewer {
       if (this.frames.length > 600) this.frames.shift();
     }
     this.last = now;
+    this.cutter.turn(this.camera);
     this.renderer.render(this.scene, this.camera);
-    this.grips.place(this.camera, this.canvas.clientWidth, this.canvas.clientHeight);
+    const { clientWidth, clientHeight } = this.canvas;
+    this.grips.place(this.camera, clientWidth, clientHeight);
+    this.cutter.follow(this.camera, clientWidth, clientHeight);
   }
 
   setInset(bottom: number, side = this.side) {
@@ -282,6 +311,7 @@ export class Viewer {
       s.live !== before.live
     )
       this.syncModels(s);
+    this.syncCut(s, before);
     this.syncPaths(s, before);
     if (
       !before ||
@@ -310,6 +340,7 @@ export class Viewer {
     const { schema, catalog } = s;
     const config = schema && catalog ? configOf(schema, catalog, s.project) : {};
     const bands = bandsOf(s.project, s.plate, config);
+    this.bands = bands;
     const least = layer === 'support' ? `~${num(config.support_threshold_angle) || 30}` : '';
     const bare = layer === 'color' ? '' : BARE + least;
     // Whoever paints, or looks for a side to lay flat, means the surface of the print.
@@ -336,7 +367,7 @@ export class Viewer {
         this.models.add(group);
       }
       const left = new Set(parts.keys());
-      for (const part of item.parts) {
+      for (const [rank, part] of item.parts.entries()) {
         left.delete(part.id);
         let view = parts.get(part.id);
         if (view?.mesh !== part.mesh) {
@@ -348,8 +379,8 @@ export class Viewer {
         const coat = this.painter.coatOf(part, layer);
         const solid = part.type === 'part';
         const shine = inside && (part.id === inside ? 'chosen' : 'seen');
-        const own = solid ? look : look || shine;
-        view.show(part, bare || colorOf(s.project, item, part) + bands, own, coat, inks);
+        const color = bare || colorOf(s.project, item, part) + bands;
+        view.show(part, { color, look: solid ? look : look || shine, coat, inks, rank });
         view.object.visible = solid || !surface;
       }
       for (const id of left) {
@@ -365,6 +396,38 @@ export class Viewer {
       this.models.remove(group);
       this.shown.delete(id);
     }
+  }
+
+  /** What `bandsOf` said last. */
+  private bands = '';
+
+  /** An object that is about to be cut is shown by the cut view instead. */
+  private syncCut(s: State, before: State | null) {
+    const item = cutting(s);
+    for (const entry of this.shown.values()) entry.group.visible = entry.item.id !== item?.id;
+    if (!item && before?.tool !== 'cut') return;
+    const { project, cut } = s;
+    this.cutter.set(
+      item,
+      cut,
+      item && cutFace(item, cut).fitted,
+      {
+        key: `${project.filaments.map((f) => f.color)}${this.bands}`,
+        dress: (part) => ({
+          color: colorOf(project, item!, part) + this.bands,
+          look: '',
+          coat: this.painter.coatOf(part, 'color'),
+          inks: inksOf(project, 'color'),
+          rank: item!.parts.indexOf(part),
+        }),
+      },
+      item ? `${round(cutRange(item, cut).at, 0.1)} mm` : '',
+    );
+    if (!item || this.turn.dragging) return;
+    if (!cut.tilted) return void this.turn.detach();
+    this.pivot.position.fromArray(cut.plane.point);
+    this.pivot.quaternion.fromArray(rotationBetween([0, 0, 1], cut.plane.normal));
+    this.turn.attach(this.pivot);
   }
 
   private place(group: THREE.Group, item: Item) {
@@ -398,12 +461,17 @@ export class Viewer {
         ? s.project.items.filter((i) => s.selection.includes(i.id) && i.plate === s.plate)
         : [];
     const painting = s.mode === 'prepare' && s.tool === 'paint';
+    const cut = !!cutting(s);
     this.canvas.style.cursor = painting ? 'crosshair' : '';
     // With paint on the left button, the right one turns.
     this.controls.mouseButtons.RIGHT = painting ? THREE.MOUSE.ROTATE : THREE.MOUSE.PAN;
     this.controls.touches.TWO = painting ? THREE.TOUCH.DOLLY_ROTATE : THREE.TOUCH.DOLLY_PAN;
     if (!painting) this.endStroke();
-    this.brackets.visible = items.length > 0 && !painting;
+    this.brackets.visible = items.length > 0 && !painting && !cut;
+    this.turn.setSpace(cut ? 'local' : 'world');
+    this.turn.showZ = !cut;
+    const [x, y, z] = cut ? [this.ink, this.ink, this.ink] : RINGS;
+    this.turn.setColors(x, y, z, HELD);
     const chosen = painting ? null : this.chosen(s);
     const frame = chosen && frameOf(chosen.item, chosen.part);
     if (chosen) this.showFrame(s.tool === 'rotate' ? null : frame, chosen.part);
@@ -417,7 +485,7 @@ export class Viewer {
       this.pivot.position.fromArray(frame?.center ?? one.position);
       this.pivot.quaternion.fromArray(frame ? [0, 0, 0, 1] : one.rotation);
       this.turn.attach(this.pivot);
-    } else this.turn.detach();
+    } else if (!cut) this.turn.detach();
     this.spot.visible = false;
   }
 
@@ -473,10 +541,16 @@ export class Viewer {
     this.brackets.geometry.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
   }
 
+  private ink = '#ffffff';
+
+  /** `color` stands out from the background. */
   setInk(color: string) {
+    this.ink = color;
     this.brackets.material.color.set(color);
     this.spot.material.color.set(color);
     this.painter.object.material.color.set(color);
+    this.cutter.setInk(color);
+    this.syncSelection(app());
     this.invalidate();
   }
 
@@ -645,6 +719,14 @@ export class Viewer {
       this.canvas.setPointerCapture(e.pointerId);
       return this.invalidate();
     }
+    if (cutting(s)) {
+      const on = this.onCut(e);
+      this.pressed = { x: e.clientX, y: e.clientY, at: on?.near ?? -1, moved: false };
+      if (this.pressed.at < 0) return;
+      this.controls.enabled = false;
+      this.canvas.setPointerCapture(e.pointerId);
+      return;
+    }
     const hit = this.hit(e);
     if (this.grabTower(e, hit?.point)) return;
     this.press = {
@@ -701,6 +783,7 @@ export class Viewer {
       this.painter.move(e);
       return this.invalidate();
     }
+    if (cutting(s)) return this.overCut(e);
     if (s.tool === 'face' && s.mode === 'prepare') {
       const hit = this.hit(e);
       this.spot.visible = !!hit;
@@ -745,6 +828,7 @@ export class Viewer {
 
   private leave() {
     if (!this.stroking) this.painter.cancel();
+    this.cutter.hint(null);
     this.invalidate();
   }
 
@@ -761,6 +845,7 @@ export class Viewer {
     if (e.pointerId === this.finger?.pointerId) this.finger = null;
     if (this.stroking) return this.endStroke(e);
     if (app().tool === 'paint' && app().mode === 'prepare') return;
+    if (this.pressed) return this.leaveCut(e);
     const { drag, press } = this;
     if (this.towerDrag) {
       const { by } = this.towerDrag;
@@ -830,6 +915,90 @@ export class Viewer {
     if (!hit || !item || solids(item) < 2) return false;
     set({ selection: [item.id], part: hit.part });
     return true;
+  }
+
+  // ---- a cut that is being set up ----
+
+  private sliding: { from: THREE.Vector3; way: THREE.Vector3; start: number; at: number } | null =
+    null;
+  /** Where the pointer went down, and on which connector. */
+  private pressed: { x: number; y: number; at: number; moved: boolean } | null = null;
+
+  private takeCut(e: PointerEvent) {
+    const item = cutting();
+    if (!item) return;
+    this.flight = null;
+    const from = this.cutter.grip.clone();
+    const way = new THREE.Vector3(...app().cut.plane.normal);
+    const start = this.along(e, from, way) ?? 0;
+    this.sliding = { from, way, start, at: cutRange(item, app().cut).at };
+  }
+
+  private slideCut(e: PointerEvent) {
+    const d = this.sliding;
+    const item = cutting();
+    const t = d && this.along(e, d.from, d.way);
+    if (!item || !d || t === null) return;
+    const { min, max } = cutRange(item, app().cut);
+    const pixel = this.pixel(this.camera.position.distanceTo(d.from));
+    const to = d.at + t - d.start;
+    const middle = e.shiftKey ? null : pull(to, [(min + max) / 2], 7 * pixel);
+    moveCut(middle ?? round(to, e.shiftKey || pixel < 0.05 ? 0.1 : 0.5));
+  }
+
+  /** What of the cut face is under the pointer: a place, and the number of the connector there, or -1. */
+  private onCut(e: PointerEvent): { place: Place; near: number; solid: boolean } | null {
+    const item = cutting();
+    if (!item) return null;
+    this.aimRay(e);
+    const place = this.cutter.under(this.ray.ray);
+    if (!place) return null;
+    const { section, fitted } = cutFace(item, app().cut);
+    const pixel = this.pixel(this.ray.ray.origin.distanceTo(this.cutter.grip));
+    const reach = (e.pointerType === 'touch' ? 20 : 9) * pixel;
+    let [near, least] = [-1, Math.max(fitted?.radius ?? 0, reach)];
+    fitted?.places.forEach(([x, y], i) => {
+      const d = Math.hypot(x - place[0], y - place[1]);
+      if (d <= least) [near, least] = [i, d];
+    });
+    return { place, near, solid: !!partAt(section, place) };
+  }
+
+  private overCut(e: PointerEvent) {
+    const on = this.onCut(e);
+    const { pressed } = this;
+    const item = cutting();
+    const fitted = item && cutFace(item, app().cut).fitted;
+    if (pressed) {
+      if (Math.hypot(e.clientX - pressed.x, e.clientY - pressed.y) >= 4) pressed.moved = true;
+      if (pressed.at < 0 || !pressed.moved || !on || !fitted) return;
+      // Where it doesn't fit it stays behind.
+      const place = on.place.map((v) => round(v, 0.1)) as Place;
+      placeConnectors(fitted.places.map((p, i) => (i === pressed.at ? place : p)));
+      return;
+    }
+    if (e.buttons) return;
+    const free = !!on?.solid && on.near < 0 && !!fitted;
+    this.cutter.hint(free ? on.place : null);
+    this.canvas.style.cursor = on && on.near >= 0 ? 'grab' : free ? 'copy' : '';
+    this.invalidate();
+  }
+
+  private leaveCut(e: PointerEvent) {
+    const { at, moved } = this.pressed!;
+    this.pressed = null;
+    if (at >= 0) this.controls.enabled = true;
+    const item = cutting();
+    const fitted = item && cutFace(item, app().cut).fitted;
+    if (moved || !fitted) return;
+    if (at >= 0) placeConnectors(fitted.places.filter((_, i) => i !== at));
+    else {
+      const on = this.onCut(e);
+      if (!on?.solid) return;
+      const place = on.place.map((v) => round(v, 0.1)) as Place;
+      if (!placeConnectors([...fitted.places, place]))
+        notify('There isn’t enough room for a connector of this size.', { error: true });
+    }
   }
 
   // ---- the selected part ----
@@ -983,6 +1152,10 @@ export class Viewer {
 
   private cancelDrag() {
     if (this.stroking) this.endStroke();
+    if (this.pressed) {
+      this.pressed = null;
+      this.controls.enabled = true;
+    }
     if (this.shaping) {
       const { item, part } = this.shaping;
       this.shaping = null;
@@ -1012,6 +1185,10 @@ export class Viewer {
     const entry = this.shown.get(id);
     if (!entry) return;
     this.turn.rotationSnap = keys.shift ? null : THREE.MathUtils.degToRad(5);
+    if (cutting()) {
+      const way = new THREE.Vector3(0, 0, 1).applyQuaternion(this.pivot.quaternion);
+      return turnCut(way.toArray() as Vec3, true);
+    }
     const c = this.chosen();
     if (c) {
       const turn = this.pivot.quaternion.toArray() as Quat;
@@ -1026,6 +1203,7 @@ export class Viewer {
   private commitTurn() {
     const [id] = app().selection;
     if (!id) return;
+    if (cutting()) return this.syncCut(app(), null);
     const turn = this.pivot.quaternion.toArray() as Quat;
     const c = this.chosen();
     if (c) act(placePart({ object: id, part: c.part.id, turn }));

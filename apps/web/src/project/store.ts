@@ -2,6 +2,8 @@
 import { create } from 'zustand';
 import type { Schema, SliceReport, SliceResult } from '../engine/types.ts';
 import type { Catalog } from '../settings/catalog.ts';
+import type { ConnectorShape, CutPlan } from './cut.ts';
+import type { ConnectorType, Place, Plane } from './section.ts';
 import type { Item, Plate, Project } from './types.ts';
 
 export type Mode = 'prepare' | 'preview';
@@ -47,6 +49,24 @@ export interface Paint {
   state: number;
 }
 
+/** What the cut would be like, while someone sets it up. */
+export interface Cut {
+  plane: Plane;
+  /** The plane leans; otherwise it is square to one of the bed's axes. */
+  tilted: boolean;
+  keep: CutPlan['keep'];
+  together: boolean;
+  lay: boolean;
+  type: ConnectorType | null;
+  shape: ConnectorShape;
+  /** In mm; null for what fits. */
+  size: number | null;
+  depth: number | null;
+  gap: number;
+  /** Where someone put connectors; null for places that fit. */
+  places: Place[] | null;
+}
+
 export interface State {
   ready: boolean;
   /** Why the app can't start, in words for the user. */
@@ -63,7 +83,7 @@ export interface State {
   mode: Mode;
   tool: Tool;
   paint: Paint;
-  cut: { height: number; axis: 0 | 1 | 2; keep: 'both' | 'upper' | 'lower'; connectors: boolean };
+  cut: Cut;
   /** What the colours of the layers show; null until someone chooses. */
   colorBy: ColorBy | null;
   /** Shown layers, 0-based and inclusive; null is "to the end". */
@@ -109,7 +129,19 @@ export const useApp = create<State>(() => ({
   mode: 'prepare',
   tool: null,
   paint: { layer: 'support', brush: 'circle', radius: 2, angle: 30, state: 1 },
-  cut: { height: 0, axis: 2, keep: 'both', connectors: false },
+  cut: {
+    plane: { point: [0, 0, 0], normal: [0, 0, 1] },
+    tilted: false,
+    keep: 'both',
+    together: false,
+    lay: false,
+    type: null,
+    shape: 'round',
+    size: null,
+    depth: null,
+    gap: 0.1,
+    places: null,
+  },
   colorBy: null,
   layers: { from: 0, to: null },
   progress: 1,

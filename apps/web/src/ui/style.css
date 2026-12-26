@@ -155,6 +155,28 @@ main.over::after {
   );
 }
 
+.grip.slide::before {
+  rotate: var(--turn);
+}
+
+.grip.slide::after {
+  content: attr(data-label);
+  position: absolute;
+  left: 100%;
+  top: 50%;
+  translate: 0 -50%;
+  padding: 1px 8px 2px;
+  border-radius: 8px;
+  background: var(--sheet);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.grip.slide.flip::after {
+  left: auto;
+  right: 100%;
+}
+
 .grip.far:not(.lift)::before {
   opacity: 0.45;
 }
@@ -248,6 +270,15 @@ kbd {
   padding: 5px 11px;
   border-radius: 10px;
   font-weight: 550;
+}
+
+.tools > .number {
+  flex: none;
+  background: var(--well);
+}
+
+.tools > .go {
+  font-weight: 800;
 }
 
 .tools > .swatches {
@@ -873,8 +904,29 @@ input[type="range"]::-moz-range-thumb {
 }
 
 .grid3 + .options,
-.grid2 + .options {
+.grid2 + .options,
+.grid3 + .segments {
   margin-top: 10px;
+}
+
+.shape {
+  display: inline-block;
+  width: 15px;
+  height: 15px;
+  background: currentColor;
+  vertical-align: -2px;
+}
+
+.shape.round {
+  border-radius: 50%;
+}
+
+.shape.hexagon {
+  clip-path: polygon(25% 5%, 75% 5%, 100% 50%, 75% 95%, 25% 95%, 0 50%);
+}
+
+.shape.triangle {
+  clip-path: polygon(50% 5%, 100% 92%, 0 92%);
 }
 
 .grid3 label > span:first-child {
@@ -1407,6 +1459,15 @@ dd {
     justify-self: center;
     max-width: 100%;
     overflow-x: auto;
+  }
+  /* What the toolbar is there for stays in sight when the rest is scrolled. */
+  .tools > .go {
+    position: sticky;
+    right: -4px;
+    background: var(--sheet);
+    box-shadow:
+      -10px 0 8px -4px var(--sheet),
+      4px 0 0 var(--sheet);
   }
   .bottom {
     flex-direction: column;

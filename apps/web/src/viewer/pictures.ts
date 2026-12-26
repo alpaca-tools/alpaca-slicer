@@ -58,15 +58,15 @@ async function draw(
   items.forEach((item, i) => {
     const b = itemBox(item);
     box.expandByPoint(new THREE.Vector3(...b.min)).expandByPoint(new THREE.Vector3(...b.max));
-    for (const part of item.parts) {
-      if (part.type !== 'part') continue;
+    item.parts.forEach((part, rank) => {
+      if (part.type !== 'part') return;
       const view = new PartView(part);
       const color = colorOf(project, item, part) + bands;
-      view.show(part, color, '', coatOf(part.paint.color), inks);
+      view.show(part, { color, look: '', coat: coatOf(part.paint.color), inks, rank });
       view.object.matrix.copy(partMatrix(item, part));
       scene.add(view.object);
       views.push({ view, id: ids.get(item.id) ?? i + 1 });
-    }
+    });
   });
   if (box.isEmpty()) box.set(new THREE.Vector3(), new THREE.Vector3(bed.width, bed.depth, 1));
   try {

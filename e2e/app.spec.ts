@@ -124,6 +124,41 @@ test('gives an object, and an area in it, settings of their own', async ({ page 
   expect((await run(page, 'slice')).filament_g).toBeCloseTo(dense.filament_g, 1);
 });
 
+test('cuts an object in two with the mouse', async ({ page }) => {
+  await start(page);
+  await open(page, cube());
+  await still(page);
+  await page.mouse.click(700, 380);
+  await page.keyboard.press('c');
+  const bar = page.getByRole('toolbar', { name: 'Cut' });
+  const place = bar.getByLabel('Place of the cut');
+  await expect(place).toHaveValue('10');
+
+  const grip = (await page.getByRole('button', { name: 'Move the cut' }).boundingBox())!;
+  const [x, y] = [grip.x + grip.width / 2, grip.y + grip.height / 2];
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x, y - 60, { steps: 6 });
+  await page.mouse.up();
+  await expect.poll(async () => Number(await place.inputValue())).toBeGreaterThan(12);
+  await place.fill('6');
+  await page.keyboard.press('Enter');
+
+  await bar.getByRole('button', { name: 'No connectors' }).click();
+  await page.getByRole('radio', { name: /^Loose pins/ }).click();
+  await page.keyboard.press('Escape');
+  await bar.getByRole('button', { name: /^\d pins$/ }).waitFor();
+  await bar.getByRole('button', { name: 'Cut', exact: true }).click();
+
+  const names = async () =>
+    (await run(page, 'get_project')).plates[0].objects.map((o: { name: string }) => o.name).sort();
+  await expect.poll(names).toEqual(['cube bottom', 'cube pins', 'cube top']);
+  const result = await run(page, 'slice');
+  expect(result.height_mm).toBe(14);
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect.poll(names).toEqual(['cube']);
+});
+
 test('prints supports only where they are painted', async ({ page }) => {
   await start(page);
   await open(page, table());

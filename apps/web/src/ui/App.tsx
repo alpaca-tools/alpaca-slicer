@@ -5,6 +5,7 @@ import { act, command, commands, execute } from '../commands/registry.ts';
 import { app, itemsOn, set, useApp } from '../project/store.ts';
 import { mountViewer, unmountViewer, viewer } from '../viewer/viewer.ts';
 import { isMac, Keys, useKey } from './bits.tsx';
+import { cutKey } from './CutBar.tsx';
 import { LayerSlider, ViewSwitch } from './Layers.tsx';
 import { ObjectTools } from './ObjectTools.tsx';
 import { paintKey } from './PaintBar.tsx';
@@ -91,6 +92,7 @@ function hotkey(e: KeyboardEvent) {
     return;
   }
   if (!typing && app().tool === 'paint' && app().mode === 'prepare' && paintKey(e)) return;
+  if (!typing && cutKey(e)) return e.preventDefault();
   const name = [
     mod && 'mod',
     e.shiftKey && 'shift',

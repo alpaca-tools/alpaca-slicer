@@ -18,6 +18,55 @@ interface Hands {
   nudge(grip: Grip, by: number): void;
 }
 
+/** A layer for buttons over the canvas: they stay sharp, and the keyboard reaches them. */
+export function overlay(canvas: HTMLCanvasElement): HTMLDivElement {
+  const box = document.createElement('div');
+  box.className = 'grips';
+  box.hidden = true;
+  box.addEventListener(
+    'wheel',
+    (e) => {
+      e.preventDefault();
+      canvas.dispatchEvent(new WheelEvent('wheel', e));
+    },
+    { passive: false },
+  );
+  canvas.after(box);
+  return box;
+}
+
+/** A button that can be dragged, or moved with the arrow keys. */
+export function handle(
+  className: string,
+  label: string,
+  hands: {
+    take(e: PointerEvent): void;
+    drag(e: PointerEvent): void;
+    drop(e: PointerEvent): void;
+    nudge(by: number): void;
+  },
+): HTMLButtonElement {
+  const element = document.createElement('button');
+  element.type = 'button';
+  element.className = className;
+  element.setAttribute('aria-label', label);
+  element.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    element.setPointerCapture(e.pointerId);
+    hands.take(e);
+  });
+  element.addEventListener('pointermove', (e) => hands.drag(e));
+  element.addEventListener('pointerup', (e) => hands.drop(e));
+  element.addEventListener('pointercancel', (e) => hands.drop(e));
+  element.addEventListener('keydown', (e) => {
+    const way = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 }[e.key];
+    if (!way) return;
+    e.preventDefault();
+    hands.nudge(way * (e.shiftKey ? 10 : 1));
+  });
+  return element;
+}
+
 const NAMES = [
   ['Left side', 'Right side'],
   ['Front side', 'Back side'],
@@ -28,47 +77,24 @@ const LEAST = 18;
 const LIFT = 30;
 
 export class Grips {
-  private box = document.createElement('div');
+  private box: HTMLDivElement;
   private dots: Array<{ grip: Grip; element: HTMLButtonElement }> = [];
   private frame: Frame | null = null;
 
-  /** Buttons over the canvas: they stay sharp, and the keyboard reaches them. */
   constructor(canvas: HTMLCanvasElement, hands: Hands) {
-    this.box.className = 'grips';
+    this.box = overlay(canvas);
     for (const axis of [0, 1, 2] as const)
       for (const end of [-1, 1] as const)
         this.add({ axis, end, lift: false }, NAMES[axis][end > 0 ? 1 : 0], hands);
     this.add({ axis: 2, end: 1, lift: true }, 'Lift the part', hands);
-    this.box.hidden = true;
-    this.box.addEventListener(
-      'wheel',
-      (e) => {
-        e.preventDefault();
-        canvas.dispatchEvent(new WheelEvent('wheel', e));
-      },
-      { passive: false },
-    );
-    canvas.after(this.box);
   }
 
-  private add(grip: Grip, label: string, hands: Hands) {
-    const element = document.createElement('button');
-    element.type = 'button';
-    element.className = grip.lift ? 'grip lift' : 'grip';
-    element.setAttribute('aria-label', label);
-    element.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0) return;
-      element.setPointerCapture(e.pointerId);
-      hands.take(grip, e);
-    });
-    element.addEventListener('pointermove', (e) => hands.drag(e));
-    element.addEventListener('pointerup', (e) => hands.drop(e));
-    element.addEventListener('pointercancel', (e) => hands.drop(e));
-    element.addEventListener('keydown', (e) => {
-      const way = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 }[e.key];
-      if (!way) return;
-      e.preventDefault();
-      hands.nudge(grip, way * (e.shiftKey ? 10 : 1));
+  private add(grip: Grip, label: string, { take, drag, drop, nudge }: Hands) {
+    const element = handle(grip.lift ? 'grip lift' : 'grip', label, {
+      take: (e) => take(grip, e),
+      drag,
+      drop,
+      nudge: (by) => nudge(grip, by),
     });
     this.box.append(element);
     this.dots.push({ grip, element });

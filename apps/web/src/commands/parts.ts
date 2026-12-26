@@ -12,13 +12,14 @@ import {
   meshBox,
   newId,
   partOnPlate,
+  recentre,
   sizeOf,
 } from '../project/meshes.ts';
 import { SHAPES, type Shape, shapeMesh } from '../project/shapes.ts';
 import { app, changeItems, commit, set } from '../project/store.ts';
 import type { Item, Part, Vec3 } from '../project/types.ts';
 import { isEditable, mayOwn, parseSetting } from '../settings/edit.ts';
-import { recentre, sizeInput } from './objects.ts';
+import { sizeInput } from './objects.ts';
 import { heedMarks, supportNote } from './paint.ts';
 import { command } from './registry.ts';
 import { describeItem, describePart, findItem, findPart, loaded, targets } from './shared.ts';

@@ -69,6 +69,10 @@ export const HELPERS: Record<Exclude<PartType, 'part'>, string> = {
 export type Look = '' | 'outside' | 'skipped' | 'ghost' | 'seen' | 'chosen';
 const SHINE: Partial<Record<Look, number>> = { seen: 0.22, chosen: 0.42 };
 
+/** While someone sets up a cut, what is shown of an object ends at these planes. */
+export const HALVES = { above: new THREE.Plane(), below: new THREE.Plane() };
+export type Half = keyof typeof HALVES;
+
 /** Very dark filament is lifted a little, or its shape would vanish. */
 function visible(color: string): THREE.Color {
   const c = new THREE.Color(color);
@@ -136,10 +140,21 @@ function addOverhangs(m: THREE.Material, degrees: number) {
   };
 }
 
+/** What a surface looks like. */
+export interface Style {
+  /** May have bands or the angle of overhangs (see above) after it. */
+  color: string;
+  type: PartType;
+  look: Look;
+  /** Where surfaces share a place, the one with the higher number is seen. */
+  level?: number;
+  /** Only this side of a cut. */
+  half?: Half;
+}
+
 const materials = new Map<string, THREE.MeshStandardMaterial>();
-/** `color` may have bands or the angle of overhangs (see above) after it. `over` is for paint on a surface. */
-export function materialFor(color: string, type: PartType, state: Look, over = false) {
-  const key = `${type === 'part' ? color : type}|${state}|${over}`;
+export function materialFor({ color, type, look: state, level = 0, half }: Style) {
+  const key = `${type === 'part' ? color : type}|${state}|${level}|${half}`;
   let m = materials.get(key);
   if (m) return m;
   const helper = type !== 'part';
@@ -161,9 +176,10 @@ export function materialFor(color: string, type: PartType, state: Look, over = f
           : 1,
     depthWrite: !helper && state !== 'ghost' && state !== 'skipped',
     depthTest: !SHINE[state],
-    polygonOffset: over,
-    polygonOffsetFactor: -1,
-    polygonOffsetUnits: -1,
+    polygonOffset: level > 0,
+    polygonOffsetFactor: -0.1 * level,
+    polygonOffsetUnits: -4 * level,
+    clippingPlanes: half ? [HALVES[half]] : null,
   });
   if (!helper && steep) addOverhangs(m, Number(steep[1]));
   else if (!helper) addBands(m, bands);
@@ -173,6 +189,94 @@ export function materialFor(color: string, type: PartType, state: Look, over = f
   }
   materials.set(key, m);
   return m;
+}
+
+/** White or nearly black, whichever stands out from a filament. */
+export function inkFor(color: string): string {
+  const { r, g, b } = new THREE.Color(color.split('|')[0]);
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.36 ? '#2a2542' : '#ffffff';
+}
+
+/** Which way the hatching on a cut runs, in bed coordinates; as long as there are stripes to a millimetre. */
+export const HATCH = new THREE.Vector3(1, 1, 0);
+
+/** Fine stripes, as in technical drawings, on what was inside before the cut. */
+function addHatch(m: THREE.Material) {
+  const before = m.onBeforeCompile;
+  const key = m.customProgramCacheKey();
+  m.customProgramCacheKey = () => `${key} hatch`;
+  m.onBeforeCompile = (shader, renderer) => {
+    before.call(m, shader, renderer);
+    shader.uniforms.hatch = { value: HATCH };
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nuniform vec3 hatch;\nvarying float vHatch;')
+      .replace(
+        '#include <project_vertex>',
+        '#include <project_vertex>\nvHatch = dot((modelMatrix * vec4(transformed, 1.0)).xyz, hatch);',
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying float vHatch;')
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        float soft = fwidth(vHatch) * 1.5;
+        float stripe = smoothstep(0.5 - soft, 0.5 + soft, abs(fract(vHatch) * 2.0 - 1.0));
+        diffuseColor.rgb *= mix(0.8, 1.0, mix(stripe, 0.5, clamp(soft * 1.5, 0.0, 1.0)));`,
+      );
+  };
+}
+
+/**
+ * The face of a cut, wherever the stencil buffer counts more ways into the solid than out of it. What is
+ * drawn gets the highest bit, and holes are drawn only where that is set.
+ */
+export function capFor(color: string, hole = false): THREE.Material {
+  const key = `cap|${color}|${hole}`;
+  let m = materials.get(key);
+  if (m) return m;
+  const [base, ...bands] = color.split('|');
+  m = new THREE.MeshStandardMaterial({
+    color: hole ? new THREE.Color(base) : visible(base),
+    roughness: 0.7,
+    metalness: 0,
+    side: THREE.DoubleSide,
+    polygonOffset: true,
+    polygonOffsetFactor: hole ? -2 : -1,
+    polygonOffsetUnits: hole ? -2 : -1,
+    stencilWrite: true,
+    stencilRef: 0x80,
+    stencilFunc: hole ? THREE.LessStencilFunc : THREE.NotEqualStencilFunc,
+    stencilFuncMask: hole ? 0xff : 0x7f,
+    stencilWriteMask: hole ? 0x7f : 0xff,
+    stencilFail: hole ? THREE.ZeroStencilOp : THREE.KeepStencilOp,
+    stencilZFail: THREE.ReplaceStencilOp,
+    stencilZPass: THREE.ReplaceStencilOp,
+  });
+  addBands(m, bands);
+  if (!hole) addHatch(m);
+  materials.set(key, m);
+  return m;
+}
+
+/** Counts, for one half: every way out of the solid is one more, every way in one less. */
+export function countersFor(half: Half): THREE.Material[] {
+  return [THREE.BackSide, THREE.FrontSide].map((side) => {
+    const op =
+      side === THREE.BackSide ? THREE.IncrementWrapStencilOp : THREE.DecrementWrapStencilOp;
+    return new THREE.MeshBasicMaterial({
+      side,
+      depthWrite: false,
+      depthTest: false,
+      colorWrite: false,
+      clippingPlanes: [HALVES[half]],
+      stencilWrite: true,
+      stencilWriteMask: 0x7f,
+      stencilFunc: THREE.AlwaysStencilFunc,
+      stencilFail: op,
+      stencilZFail: op,
+      stencilZPass: op,
+    });
+  });
 }
 
 export const partMatrix = (item: Item, part: Part): THREE.Matrix4 =>

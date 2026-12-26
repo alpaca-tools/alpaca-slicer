@@ -4,7 +4,7 @@ import { type Block, type Coat, shapesOf } from '../paint/coat.ts';
 import { firstHit } from '../paint/surface.ts';
 import { getMesh } from '../project/meshes.ts';
 import type { Part } from '../project/types.ts';
-import { geometryOf, type Look, materialFor } from './model.ts';
+import { geometryOf, materialFor, type Style } from './model.ts';
 
 const inverse = new THREE.Matrix4();
 const local = new THREE.Ray();
@@ -31,14 +31,24 @@ class Solid extends THREE.Mesh<THREE.BufferGeometry, THREE.Material> {
   }
 }
 
+/** How a part is shown: `inks` gives the colour for each state of its paint. */
+export interface Dress extends Omit<Style, 'type' | 'level'> {
+  coat: Coat;
+  inks(state: number): string;
+  /** Where parts share a place, the later one is printed, and seen. */
+  rank?: number;
+}
+
+/** So many parts can lie over each other before it matters no more. */
+const RANKS = 6;
+
 export class PartView {
   readonly mesh: string;
   readonly object: Solid;
   private coat: Coat = [];
   /** The painted pieces of each block, one mesh for each state. */
   private drawn = new Map<Block, THREE.Mesh[]>();
-  private inks: (state: number) => string = () => '';
-  private look: Look = '';
+  private dress: Dress = { color: '', look: '', coat: [], inks: () => '' };
 
   constructor(part: Part) {
     this.mesh = part.mesh;
@@ -54,19 +64,22 @@ export class PartView {
     this.object.matrixWorldNeedsUpdate = true;
   }
 
-  /** `inks` gives the colour for each state of the paint. */
-  show(part: Part, color: string, look: Look, coat: Coat, inks: (state: number) => string) {
+  show(part: Part, dress: Dress) {
+    this.dress = dress;
     this.place(part);
     this.object.renderOrder = part.type === 'part' ? 0 : 1;
-    this.object.material = materialFor(color, part.type, look);
-    this.inks = inks;
-    this.look = look;
+    this.object.material = this.material(part.type, dress.color, 0);
     for (const meshes of this.drawn.values()) for (const m of meshes) this.color(m);
-    this.paint(coat);
+    this.paint(dress.coat);
+  }
+
+  private material(type: Part['type'], color: string, over: 0 | 1) {
+    const { look, half, rank = 0 } = this.dress;
+    return materialFor({ color, type, look, half, level: Math.min(rank, RANKS) * 2 + over });
   }
 
   private color(m: THREE.Mesh) {
-    m.material = materialFor(this.inks(m.userData.state), 'part', this.look, true);
+    m.material = this.material('part', this.dress.inks(m.userData.state), 1);
   }
 
   /** Draws only the blocks that are new. */

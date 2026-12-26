@@ -133,6 +133,33 @@ export function dropped(item: Item): Item {
   return { ...item, position: [x, y, z - lift] };
 }
 
+/** Moves an object's origin to its middle without moving the object. */
+export function recentre(item: Item): Item {
+  const flat: Item = { ...item, position: [0, 0, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1] };
+  const box = itemBox(flat);
+  const c = box.min.map((v, i) => (v + box.max[i]) / 2) as Vec3;
+  const [x, y, z] = item.rotation;
+  const w = item.rotation[3];
+  const v = c.map((q, i) => q * item.scale[i]);
+  const t = [2 * (y * v[2] - z * v[1]), 2 * (z * v[0] - x * v[2]), 2 * (x * v[1] - y * v[0])];
+  const turned = [
+    v[0] + w * t[0] + y * t[2] - z * t[1],
+    v[1] + w * t[1] + z * t[0] - x * t[2],
+    v[2] + w * t[2] + x * t[1] - y * t[0],
+  ];
+  return {
+    ...item,
+    parts: item.parts.map((p) => {
+      const m = p.matrix.slice();
+      m[12] -= c[0];
+      m[13] -= c[1];
+      m[14] -= c[2];
+      return { ...p, matrix: m };
+    }),
+    position: item.position.map((p, i) => p + turned[i]) as Vec3,
+  };
+}
+
 const spaces = new WeakMap<Mesh, Box>();
 /** The space a mesh takes up in its own coordinates. */
 export function meshBox(id: string): Box {
