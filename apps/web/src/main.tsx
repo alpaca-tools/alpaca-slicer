@@ -13,4 +13,4 @@ import { isolate } from './isolate.ts';
 import { App } from './ui/App.tsx';
 
 createRoot(document.getElementById('root')!).render(<App />);
-isolate().then(boot).then(startAgent);
+startAgent(isolate().then(boot));

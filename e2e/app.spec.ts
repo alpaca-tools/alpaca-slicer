@@ -287,15 +287,10 @@ test.describe('without a service worker', () => {
 });
 
 test('offers its commands to agents', async ({ page }) => {
-  await page.addInitScript(() => {
-    const tools: any[] = [];
-    (window as any).tools = tools;
-    Object.defineProperty(document, 'modelContext', {
-      value: { registerTool: (t: any) => tools.push(t) },
-    });
-  });
   await start(page);
-  const names: string[] = await page.evaluate(() => (window as any).tools.map((t: any) => t.name));
+  const names: string[] = await page.evaluate(async () =>
+    (await (document as any).modelContext.getTools()).map((t: any) => t.name),
+  );
   expect(names).toEqual(
     expect.arrayContaining(['slicer_open_model', 'slicer_change_settings', 'slicer_slice']),
   );
@@ -304,17 +299,15 @@ test('offers its commands to agents', async ({ page }) => {
   const call = (name: string, input: unknown = {}) =>
     page.evaluate(
       async ([n, i]) => {
-        const tool = (window as any).tools.find((t: any) => t.name === n);
-        const r = await tool.execute(i);
-        return { error: !!r.isError, text: r.content[0].text as string };
+        const context = (document as any).modelContext;
+        const tool = (await context.getTools()).find((t: any) => t.name === n);
+        return JSON.parse(await context.executeTool(tool, i));
       },
       [name, input] as const,
     );
   await call('slicer_add_shape', { shape: 'box', size_mm: [20, 20, 20] });
   const wrong = await call('slicer_change_settings', { settings: { wall_loop: 3 } });
-  expect(wrong).toMatchObject({ error: true });
-  expect(wrong.text).toContain('wall_loops');
+  expect(wrong.error).toContain('wall_loops');
   await call('slicer_change_settings', { settings: { wall_loops: 3 } });
-  const result = JSON.parse((await call('slicer_slice')).text);
-  expect(result).toMatchObject({ ok: true, layers: 100 });
+  expect(await call('slicer_slice')).toMatchObject({ ok: true, layers: 100 });
 });

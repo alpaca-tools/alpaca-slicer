@@ -13,7 +13,9 @@ export default defineConfig({
     viewport: { width: 1280, height: 800 },
     // In CI Playwright's own Chromium, here the Chrome that is installed anyway.
     ...(process.env.CI ? {} : { channel: 'chrome' }),
-    launchOptions: { args: ['--enable-unsafe-swiftshader'] },
+    launchOptions: {
+      args: ['--enable-unsafe-swiftshader', '--enable-features=WebMCP,WebMCPWaitForToolsUntil'],
+    },
     trace: 'retain-on-failure',
   },
   webServer: {

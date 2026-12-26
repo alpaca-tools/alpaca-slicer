@@ -54,7 +54,8 @@ works offline.
 
 Everything you can click is also a command, and agents get the same ones. In a browser with
 [WebMCP](https://github.com/webmachinelearning/webmcp) they appear as tools, for example `slicer_open_model`,
-`slicer_change_settings` and `slicer_slice`. Agents that drive a page directly find them in the console:
+`slicer_change_settings` and `slicer_slice`. Chrome has it behind a switch for now:
+`chrome://flags/#enable-webmcp-testing`. Agents that drive a page directly find the commands in the console:
 
 ```js
 alpaca.commands();
