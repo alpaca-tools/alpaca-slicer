@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { OptionDef } from '../src/engine/types.ts';
+import { findByName } from '../src/settings/match.ts';
 import { purgeVolume, purgeVolumes } from '../src/settings/resolve.ts';
 import { joinStrings, parseInput, same, shape, splitStrings } from '../src/settings/values.ts';
 
@@ -79,5 +80,87 @@ describe('values', () => {
       'Spiral Lift',
       'Slope Lift',
     ]);
+  });
+});
+
+describe('short names of presets', () => {
+  const NOZZLES = ['0.2', '0.4', '0.6', '0.8'];
+  const PRINTERS = ['A1', 'A1 mini', 'H2D', 'H2D Pro', 'P1S', 'X1', 'X1 Carbon'].flatMap((m) =>
+    NOZZLES.map((n) => `Bambu Lab ${m} ${n} nozzle`),
+  );
+  const A1 = 'Bambu Lab A1 0.4 nozzle';
+  const printer = (name: string, now = A1) => findByName(PRINTERS, name, now);
+
+  it('finds a printer and leaves the size of the nozzle as it is', () => {
+    expect(printer('A1')).toBe(A1);
+    expect(printer('a1 mini')).toBe('Bambu Lab A1 mini 0.4 nozzle');
+    expect(printer('Bambu Lab P1S')).toBe('Bambu Lab P1S 0.4 nozzle');
+    expect(printer('A1', 'Bambu Lab A1 mini 0.6 nozzle')).toBe('Bambu Lab A1 0.6 nozzle');
+    expect(printer('A1', '')).toBe(A1);
+    expect(printer('H2D')).toBe('Bambu Lab H2D 0.4 nozzle');
+  });
+
+  it('knows the short names that people use', () => {
+    expect(printer('X1C')).toBe('Bambu Lab X1 Carbon 0.4 nozzle');
+    expect(printer('A1mini')).toBe('Bambu Lab A1 mini 0.4 nozzle');
+    expect(printer('P1S with 0.6 mm nozzle')).toBe('Bambu Lab P1S 0.6 nozzle');
+    expect(printer('K1')).toBeUndefined();
+    expect(printer('mm')).toBeUndefined();
+  });
+
+  it('changes only the nozzle when nothing else is named', () => {
+    expect(printer('0.6 nozzle', 'Bambu Lab P1S 0.4 nozzle')).toBe('Bambu Lab P1S 0.6 nozzle');
+    expect(printer('0.8')).toBe('Bambu Lab A1 0.8 nozzle');
+  });
+
+  const QUALITIES = [
+    '0.08mm Extra Fine @BBL A1',
+    '0.08mm High Quality @BBL A1',
+    '0.12mm Fine @BBL A1',
+    '0.12mm High Quality @BBL A1',
+    '0.16mm High Quality @BBL A1',
+    '0.16mm Optimal @BBL A1',
+    '0.20mm Standard @BBL A1',
+    '0.20mm Strength @BBL A1',
+    '0.24mm Draft @BBL A1',
+  ];
+  const quality = (name: string, now = '0.20mm Standard @BBL A1') =>
+    findByName(QUALITIES, name, now)?.replace(' @BBL A1', '');
+
+  it('reads layer heights as numbers', () => {
+    for (const name of ['0.2', '0.20', '0.2mm', '0.2 mm', '0.2 mm layers'])
+      expect(quality(name)).toBe('0.20mm Standard');
+    expect(quality('0.2', '0.20mm Strength @BBL A1')).toBe('0.20mm Strength');
+    expect(quality('0.16')).toBe('0.16mm Optimal');
+    expect(quality('0.3')).toBeUndefined();
+  });
+
+  it('takes the quality next to the present one when several have the name', () => {
+    expect(quality('fine')).toBe('0.12mm Fine');
+    expect(quality('high quality')).toBe('0.16mm High Quality');
+    expect(quality('high quality', '0.08mm Extra Fine @BBL A1')).toBe('0.08mm High Quality');
+  });
+
+  const FILAMENTS = [
+    'Bambu PLA Basic @BBL A1',
+    'Bambu PLA Matte @BBL A1',
+    'Bambu PLA-CF @BBL A1',
+    'Bambu Support For PLA @BBL A1',
+    'eSUN PLA+ @BBL A1',
+    'Generic PLA @BBL A1',
+    'Bambu PETG HF @BBL A1',
+    'SUNLU PETG @BBL A1',
+    'Generic PETG @BBL A1',
+  ];
+  const filament = (name: string) => findByName(FILAMENTS, name)?.replace(' @BBL A1', '');
+
+  it('prefers plain filaments', () => {
+    expect(filament('PLA')).toBe('Generic PLA');
+    expect(filament('petg')).toBe('Generic PETG');
+    expect(filament('Bambu PLA')).toBe('Bambu PLA Basic');
+    expect(filament('PLA matte')).toBe('Bambu PLA Matte');
+    expect(filament('support for PLA')).toBe('Bambu Support For PLA');
+    expect(filament('PLA+')).toBe('eSUN PLA+');
+    expect(filament('Bambu PLA Basic @BBL X1C')).toBe('Bambu PLA Basic');
   });
 });

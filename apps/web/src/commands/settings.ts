@@ -21,6 +21,7 @@ import {
   type Where,
   withSetting,
 } from '../settings/edit.ts';
+import { findByName } from '../settings/match.ts';
 import { nameOf } from '../settings/names.ts';
 import { purgePair } from '../settings/resolve.ts';
 import { forgetPreset, savedPresets, savePreset } from '../settings/saved.ts';
@@ -286,21 +287,12 @@ export const listPresets = command({
 
 /** A preset by its full name, its short name or words from it. */
 function findPreset(kind: keyof typeof KINDS, name: string, printer: string) {
-  const own = savedPresets(KINDS[kind]).find((p) => p.name === name);
-  if (own) return { preset: own.parent, changes: own.changes };
   const all = presetNames(kind, printer);
-  const plain = (s: string) =>
-    s
-      .replace(/\s*@.*$/, '')
-      .toLowerCase()
-      .trim();
-  const words = name.toLowerCase().split(/\s+/).filter(Boolean);
-  const hit =
-    all.find((n) => n === name) ??
-    all.find((n) => plain(n) === plain(name)) ??
-    all
-      .filter((n) => words.every((w) => n.toLowerCase().includes(w)))
-      .sort((a, b) => a.length - b.length)[0];
+  const { project } = app();
+  const now = { printer: project.printer.preset, quality: project.process.preset, filament: '' };
+  const hit = all.find((n) => n === name) ?? findByName(all, name, now[kind]);
+  const own = savedPresets(KINDS[kind]).find((p) => p.name === hit);
+  if (own) return { preset: own.parent, changes: own.changes };
   if (hit) return { preset: hit, changes: {} };
   throw new Error(
     `There is no ${kind} “${name}” here. ${kind === 'printer' ? 'Printers' : 'What fits this printer'}: ${all.slice(0, 25).join('; ')}${all.length > 25 ? '; … (list_presets shows more)' : ''}.`,
@@ -321,7 +313,7 @@ export const choosePrinter = command({
   name: 'choose_printer',
   title: 'Choose printer',
   description:
-    'Sets the printer and nozzle, for example “Bambu Lab A1 0.4 nozzle”. Quality preset and filaments switch to the ones that fit it; changed settings stay.',
+    'Sets the printer and nozzle, for example “Bambu Lab A1 0.4 nozzle”. “A1” leaves the size of the nozzle as it is, and “0.6 nozzle” the printer. Quality preset and filaments switch to the ones that fit it; changed settings stay.',
   input: z.object({ printer: z.string() }),
   effect: 'modifies',
   run({ printer }) {
