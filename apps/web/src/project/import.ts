@@ -20,7 +20,7 @@ import {
   resolve,
   type Setup,
 } from '../settings/resolve.ts';
-import { at, list, same, shape } from '../settings/values.ts';
+import { at, defaultOf, list, same, shape } from '../settings/values.ts';
 import { addMesh, dropped, itemBox, newId, quatFromRows, sizeOf } from './meshes.ts';
 import type { Item, Plate, Project, Vec3 } from './types.ts';
 
@@ -237,6 +237,15 @@ export function plateOrigin(index: number, count: number, bed: Bed): Vec3 {
 const FROM_CATALOG =
   /gcode|^compatible_|_settings_id$|^inherits|^different_settings|_extruder_(id|variant)$/;
 
+/** The presets don't mention these, and the two apps start with another value each. */
+const OWN_START = new Set([
+  'internal_solid_infill_pattern',
+  'precise_outer_wall',
+  'seam_gap',
+  'seam_slope_conditional',
+  'seam_slope_inner_walls',
+]);
+
 function choose(
   kind: PresetKind,
   schema: Schema,
@@ -253,11 +262,12 @@ function choose(
   const guess = kind === 'process' && changed.size === 0;
   for (const [key, raw] of Object.entries(file)) {
     const def = schema.options[key];
-    if (!def || def.scope !== scope || FROM_CATALOG.test(key) || own[key] === undefined)
+    const start = kind === 'process' && own[key] === undefined && OWN_START.has(key);
+    if (!def || def.scope !== scope || FROM_CATALOG.test(key) || (own[key] === undefined && !start))
       if (!def || !changed.has(key)) continue;
     const value = shape(def, raw);
     if (Array.isArray(value) && (!value.length || value.includes('nil'))) continue;
-    const mine = own[key];
+    const mine = start ? defaultOf(def) : own[key];
     // Lists may have another number of columns than Orca's preset; one value for all is comparable.
     const uniform = Array.isArray(value) && value.every((v) => v === value[0]);
     const fitted =
@@ -267,7 +277,7 @@ function choose(
           : null
         : value;
     if (!fitted || same(fitted, mine)) continue;
-    if (changed.has(key) || (guess && isEditable(key, def))) changes[key] = fitted;
+    if (changed.has(key) || (guess && !start && isEditable(key, def))) changes[key] = fitted;
     else if (kind !== 'machine') base[key] = fitted;
   }
   return { preset, base, changes };

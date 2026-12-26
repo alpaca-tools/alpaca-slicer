@@ -82,6 +82,8 @@ describe.skipIf(!existsSync(join(pub, 'engine/schema.json')))('projects', () => 
         wall_loops: '4',
         // Differs from the preset without being listed, as it does between two versions of the presets.
         outer_wall_speed: ['150'],
+        // Not in the presets at all: Bambu Studio starts with this, and Orca with 10 %.
+        seam_gap: '15%',
         different_settings_to_system: [
           'wall_filament;top_one_wall_type;ironing_type;wall_loops',
           '',
@@ -100,7 +102,7 @@ describe.skipIf(!existsSync(join(pub, 'engine/schema.json')))('projects', () => 
       ironing_type: 'top',
       wall_loops: '4',
     });
-    expect(setup.process.base).toEqual({ outer_wall_speed: ['150'] });
+    expect(setup.process.base).toEqual({ outer_wall_speed: ['150'], seam_gap: '15%' });
   });
 
   it('renumbers whatever names a filament when one is removed', () => {
