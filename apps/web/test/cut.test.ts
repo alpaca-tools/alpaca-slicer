@@ -115,6 +115,22 @@ describe('the cut face', () => {
     expect(connectorsFor(sectionOf(sheet, level()), { type: 'pin' })).toBeNull();
   });
 
+  it('gets connectors in the one place with enough material', () => {
+    const plate = part(block(100, 100, 3), { matrix: move(0, 0, -8.5) });
+    const post = part(block(8, 8, 20), { matrix: move(12, -7, 0) });
+    const low = item([plate, post], { position: [100, 100, 10] });
+    const section = sectionOf(low, level(1.5));
+    // Two hold better than one, even when they are thinner.
+    expect(connectorsFor(section, { type: 'peg' })!.places).toHaveLength(2);
+    const fit = connectorsFor(section, { type: 'peg', count: 1 })!;
+    expect(fit).toMatchObject({ radius: 3.5, depth: 7 });
+    expect(Math.hypot(fit.places[0][0] - 12, fit.places[0][1] + 7)).toBeLessThan(0.6);
+    // Under a hole there is less of it.
+    const hole = part(block(8, 8, 10), { type: 'negative', matrix: move(12, -7, 0) });
+    const hollow = item([plate, post, hole], { position: [100, 100, 10] });
+    expect(connectorsFor(sectionOf(hollow, level(1.5)), { type: 'peg' })!.depth).toBe(2.5);
+  });
+
   it('gets what was asked for, as far as it fits', () => {
     const section = sectionOf(tower, level());
     const [[x, y]] = connectorsFor(section, { type: 'pin', count: 1 })!.places;
