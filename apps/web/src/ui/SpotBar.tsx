@@ -71,7 +71,13 @@ export function SpotBar({ item }: { item: Item }) {
                 label: `${percent} %`,
               }))}
               onChange={(percent) =>
-                act(strengthen({ object: item.id, spot: spot.id, infill_percent: Number(percent) }))
+                act(
+                  strengthen({
+                    object: item.id,
+                    existing_spot: spot.id,
+                    infill_percent: Number(percent),
+                  }),
+                )
               }
             />
             <button

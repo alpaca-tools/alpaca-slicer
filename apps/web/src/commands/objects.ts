@@ -37,8 +37,9 @@ import {
   step,
 } from '../project/store.ts';
 import type { Item, Part, Plate, Project, Vec3 } from '../project/types.ts';
+import { describeProject } from './print.ts';
 import { command } from './registry.ts';
-import { describeItem, loaded, names, objectsInput, targets } from './shared.ts';
+import { describeItem, findItem, loaded, names, objectsInput, targets } from './shared.ts';
 
 const machine = () => {
   const { catalog, project } = loaded();
@@ -83,6 +84,7 @@ export function showAdded(items: Item[], select = true) {
 /** Opens files: a project replaces an empty project, models join the current one. */
 export async function openBytes(
   files: Array<{ name: string; bytes: Uint8Array }>,
+  say: (text: string) => void = notify,
 ): Promise<Item[]> {
   const added: Item[] = [];
   for (const { name, bytes } of files) {
@@ -102,7 +104,7 @@ export async function openBytes(
       });
       added.push(...project.items);
       if (otherPrinter)
-        notify(`This project was made for ${otherPrinter}. It is set up for your printer instead.`);
+        say(`This project was made for ${otherPrinter}. It is set up for your printer instead.`);
       continue;
     }
     const here = itemsOn(s.project, s.plate);
@@ -118,7 +120,7 @@ export const openModel = command({
   name: 'open_model',
   title: 'Open model',
   description:
-    'Opens a 3MF, STL or OBJ file from a web address and puts it on the plate. A 3MF project from Bambu Studio, OrcaSlicer or MakerWorld brings its plates and settings along when the project is empty. The address must allow downloads from other sites (CORS). Returns the new objects.',
+    'Opens a 3MF, STL or OBJ file from a web address and puts it on the plate. A 3MF project from Bambu Studio, OrcaSlicer or MakerWorld brings its plates and settings along when the project is empty. The address must allow downloads from other sites (CORS). Returns the ids of the new objects as `opened`, and all that get_project says.',
   input: z.object({ url: z.url().describe('Address of the file') }),
   effect: 'modifies',
   untrusted: true,
@@ -133,8 +135,17 @@ export const openModel = command({
     }
     if (!response.ok) throw new Error(`The server answered with ${response.status}.`);
     const name = decodeURIComponent(new URL(url).pathname.split('/').pop() || 'model.stl');
-    const items = await openBytes([{ name, bytes: new Uint8Array(await response.arrayBuffer()) }]);
-    return { objects: items.map(describeItem) };
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    const notes: string[] = [];
+    const items = await openBytes([{ name, bytes }], (text) => {
+      notify(text);
+      notes.push(text);
+    });
+    return {
+      opened: items.map((i) => i.id),
+      ...(notes.length ? { note: notes.join(' ') } : {}),
+      ...(await describeProject()),
+    };
   },
 });
 
@@ -425,16 +436,22 @@ export const layFlat = command({
   name: 'lay_flat',
   title: 'Lay flat',
   description:
-    'Turns an object so that the given side lies on the bed. Name a side as it is now, or give the outward direction of a slanted face as a vector.',
+    'Turns an object so that one of its sides lies on the bed. Name that side as it is now, or give the direction in which a slanted face looks.',
   input: z.object({
     objects: objectsInput,
-    side: z.enum(['top', 'bottom', 'front', 'back', 'left', 'right']).optional(),
-    direction: z.tuple([z.number(), z.number(), z.number()]).optional(),
+    side_down: z
+      .enum(['top', 'bottom', 'front', 'back', 'left', 'right'])
+      .optional()
+      .describe('The side that goes onto the bed'),
+    face_down: z
+      .tuple([z.number(), z.number(), z.number()])
+      .optional()
+      .describe('Or the direction [x, y, z] in which the face looks that goes onto the bed'),
   }),
   effect: 'modifies',
-  run({ objects, side, direction }) {
-    const v = direction ?? (side && SIDES[side]);
-    if (!v || !Math.hypot(...v)) throw new Error('Give a side or a direction.');
+  run({ objects, side_down: side, face_down: face }) {
+    const v = face ?? (side && SIDES[side]);
+    if (!v || !Math.hypot(...v)) throw new Error('Give `side_down` or `face_down`.');
     const n = Math.hypot(...v);
     const q = rotationBetween([v[0] / n, v[1] / n, v[2] / n], [0, 0, -1]);
     return transform('Lay flat', objects, (i) =>
@@ -467,7 +484,7 @@ export const arrange = command({
   name: 'arrange_objects',
   title: 'Arrange',
   description:
-    'Spreads the objects of the shown plate, or of all plates, so that they fit without touching. Adds plates when one is not enough.',
+    'Spreads the objects of the shown plate, or of all plates, so that they fit without touching. Adds plates when one is not enough. Returns where each is now.',
   input: z.object({ all_plates: z.boolean().default(false) }),
   effect: 'modifies',
   menu: { label: 'Arrange', keys: 'a', when: () => itemsOn(app().project, app().plate).length > 0 },
@@ -522,10 +539,15 @@ export const arrange = command({
       }),
     };
     commit('Arrange', next);
+    const { unplaced = [], warnings = [] } = result;
     return {
       plates: result.plates,
-      unplaced: result.unplaced ?? [],
-      warnings: result.warnings ?? [],
+      objects: items.map((i) => {
+        const { id, name, plate, center_mm } = describeItem(findItem(i.id));
+        return { id, name, plate, center_mm };
+      }),
+      ...(unplaced.length ? { unplaced } : {}),
+      ...(warnings.length ? { warnings } : {}),
     };
   },
 });

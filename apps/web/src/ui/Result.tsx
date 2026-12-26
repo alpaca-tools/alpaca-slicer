@@ -4,12 +4,13 @@ import { describeEvents } from '../commands/layers.ts';
 import { exportFile, showLayers } from '../commands/print.ts';
 import { act } from '../commands/registry.ts';
 import { openStudio, stopSending } from '../commands/send.ts';
+import { changeSettings } from '../commands/settings.ts';
 import { jobKey } from '../engine/job.ts';
 import { isFresh } from '../engine/preview.ts';
 import { duration, estimate, listed, summarize } from '../engine/result.ts';
 import { inTurn } from '../project/events.ts';
 import { itemsOn, useApp } from '../project/store.ts';
-import { num } from '../settings/values.ts';
+import { at, num } from '../settings/values.ts';
 import { Pop } from './bits.tsx';
 import { PrinterOptions } from './Printers.tsx';
 import { Problem } from './Problem.tsx';
@@ -148,6 +149,20 @@ export function Result() {
               {w}
             </span>
           ))}
+      {fresh && s.hanging.length > 0 && (
+        <span className="warning">
+          {s.hanging.join(' ')}{' '}
+          {at(config.enable_support) !== '1' && (
+            <button
+              type="button"
+              className="word"
+              onClick={() => act(changeSettings({ settings: { enable_support: true } }))}
+            >
+              Turn on supports
+            </button>
+          )}
+        </span>
+      )}
     </div>
   );
 }

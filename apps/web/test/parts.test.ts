@@ -18,7 +18,9 @@ import type { Schema } from '../src/engine/types.ts';
 import { frameOf } from '../src/project/frame.ts';
 import {
   addMesh,
+  areaOnBed,
   axisAngle,
+  dropped,
   getMesh,
   itemBox,
   matrixOf,
@@ -70,6 +72,19 @@ describe('placements', () => {
     near(multiply(m, invert(m)), IDENTITY);
     near(multiply(invert(m), m), IDENTITY);
     expect(() => invert(matrixOf([0, 0, 0], [0, 0, 0, 1], [1, 0, 1]))).toThrow('flat');
+  });
+
+  it('know how much of an object lies flat on the bed', () => {
+    expect(areaOnBed(item('a'))).toBeCloseTo(600, 3);
+    // Marks don't count, and neither does what is higher up.
+    const mark = part('mark', { type: 'modifier' });
+    const above = part('above', { matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 12, 1] });
+    expect(areaOnBed(item('a', { parts: [part('a1'), mark, above] }))).toBeCloseTo(600, 3);
+    const large = item('a', { scale: [2, 1, 1], rotation: axisAngle([0, 0, 1], 30) });
+    expect(areaOnBed(large)).toBeCloseTo(1200, 3);
+    expect(areaOnBed(item('a', { position: [100, 100, 9] }))).toBe(0);
+    const onItsEdge = dropped(item('a', { rotation: axisAngle([0, 1, 0], 45) }));
+    expect(areaOnBed(onItsEdge)).toBe(0);
   });
 
   it.each(SHAPES)('recognises a %s', (shape) => {
@@ -379,9 +394,9 @@ describe.skipIf(!existsSync(join(pub, 'engine/schema.json')))('parts', () => {
       await strengthen({ center_mm: [115, 100, 6] });
       await strengthen({ center_mm: [85, 100, 6] });
       const other = last();
-      const { part: made } = await strengthen({ spot: 'Strong spot 1', size_mm: 20 });
+      const { part: made } = await strengthen({ existing_spot: 'Strong spot 1', size_mm: 20 });
       expect(made).toMatchObject({ size_mm: [20, 20, 20], center_mm: [115, 100, 6] });
-      await strengthen({ spot: made.id, center_mm: [110, 100, 6], infill_percent: 60 });
+      await strengthen({ existing_spot: made.id, center_mm: [110, 100, 6], infill_percent: 60 });
       expect(describeItem(now()).parts![1]).toMatchObject({
         name: 'Strong spot 1',
         size_mm: [20, 20, 20],
@@ -399,7 +414,7 @@ describe.skipIf(!existsSync(join(pub, 'engine/schema.json')))('parts', () => {
       await expect(beside).rejects.toThrow('20 mm away from [135, 100, 6]');
       await expect(beside).rejects.toThrow('from [85, 90, 0] to [115, 110, 12]');
       await strengthen({ center_mm: [119, 100, 6], size_mm: 10 });
-      await expect(strengthen({ spot: 'body1' })).rejects.toThrow('no strong spot');
+      await expect(strengthen({ existing_spot: 'body1' })).rejects.toThrow('no strong spot');
     });
 
     it('are no other areas', async () => {

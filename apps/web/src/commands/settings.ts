@@ -271,7 +271,7 @@ export const listPresets = command({
   name: 'list_presets',
   title: 'List presets',
   description:
-    'Lists the printers, or the quality presets or filaments that fit the chosen printer. `query` narrows the list.',
+    'Lists the printers, or the quality presets or filaments that fit the chosen printer, so choose_printer comes first. `query` narrows the list.',
   input: z.object({
     kind: z.enum(['printer', 'quality', 'filament']),
     query: z.string().default(''),
@@ -279,9 +279,20 @@ export const listPresets = command({
   effect: 'none',
   run({ kind, query }) {
     const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-    const all = presetNames(kind, app().project.printer.preset);
+    const printer = app().project.printer.preset;
+    const all = presetNames(kind, printer);
     const found = all.filter((n) => words.every((w) => n.toLowerCase().includes(w)));
-    return { presets: found.slice(0, 60), more: Math.max(0, found.length - 60) };
+    const more = found.length - 60;
+    return {
+      ...(kind === 'printer' ? {} : { for: printer }),
+      presets: found.slice(0, 60),
+      ...(more > 0 ? { more } : {}),
+      ...(all.length && !found.length
+        ? {
+            note: `None of the ${all.length} is called that. Without \`query\` they are all listed.`,
+          }
+        : {}),
+    };
   },
 });
 
@@ -359,7 +370,7 @@ export const chooseQuality = command({
   name: 'choose_quality',
   title: 'Choose quality',
   description:
-    'Sets the quality preset, which decides layer height, speeds and strength, for example “0.20mm Standard”. Changed settings stay unless `keep_changes` is false.',
+    'Sets the quality preset, which decides layer height, speeds and strength, for example “0.20mm Standard”. Changed settings stay unless `keep_changes` is false; those of single objects always do.',
   input: z.object({ quality: z.string(), keep_changes: z.boolean().default(true) }),
   effect: 'modifies',
   run({ quality, keep_changes }) {
@@ -426,7 +437,7 @@ export const setFilament = command({
   name: 'set_filament',
   title: 'Set filament',
   description:
-    'Changes the preset or colour of a filament. A number one higher than the last adds a filament (up to 16), for prints in several colours or materials.',
+    'Changes the preset or colour of a filament. A number one higher than the last adds a filament (up to 16), for prints in several colours or materials; it takes the preset of the last one unless `preset` says otherwise.',
   input: z.object({
     number: z.number().int().min(1).max(16).default(1),
     preset: z

@@ -9,6 +9,8 @@ import { notify } from '../project/store.ts';
 export interface Context {
   signal?: AbortSignal;
   byAgent: boolean;
+  /** Where a file goes that a command makes, if not to the browser's downloads. Returns its path. */
+  save?(name: string, bytes: Uint8Array): Promise<string>;
 }
 
 export interface Command<S extends z.ZodType = z.ZodType, O = unknown> {

@@ -120,7 +120,7 @@ function Turn({ item, close }: { item: Item; close(): void }) {
           <span>Turn freely</span>
           <small>with the rings</small>
         </button>
-        <button type="button" onClick={() => act(layFlat({ objects, side: 'top' }))}>
+        <button type="button" onClick={() => act(layFlat({ objects, side_down: 'top' }))}>
           <span>Upside down</span>
         </button>
       </div>

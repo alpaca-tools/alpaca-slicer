@@ -1,5 +1,12 @@
 /** Puts a slice into words and numbers for the interface and for agents. */
-import { FEATURES, type FeatureName, featureNamed, modelSeconds } from '@alpaca/formats';
+import {
+  FEATURES,
+  type FeatureName,
+  feature,
+  featureNamed,
+  modelSeconds,
+  type Toolpath,
+} from '@alpaca/formats';
 import type { LiveNumbers, LiveResult } from '../project/store.ts';
 import { num } from '../settings/values.ts';
 import { type Cost, costOf } from './changes.ts';
@@ -32,15 +39,75 @@ export interface Summary {
   /** Seconds for each kind of line; only the exact engine knows. */
   kinds: Map<FeatureName, number>;
   supports: boolean;
+  /** What hangs in the air, where supports would hold it. */
+  hanging: string[];
   warnings: string[];
 }
 
 const cache = new WeakMap<SliceResult, Summary>();
 
+const OVER_AIR = new Set([feature('Bridge'), feature('Overhang wall')]);
+
+type Space = Record<'x' | 'y' | 'z', [number, number]>;
+
+const grow = (a: [number, number], b: [number, number]): [number, number] => [
+  Math.min(a[0], b[0]),
+  Math.max(a[1], b[1]),
+];
+
+/** Where lines have nothing below them. What follows from layer to layer is one place. */
+export function overAir({ positions: p, feature: f, layerStart, layerZ }: Toolpath) {
+  const found: Array<Space & { mm: number }> = [];
+  let last = -2;
+  for (let layer = 0; layer < layerZ.length; layer++) {
+    const none: [number, number] = [Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY];
+    const here = { mm: 0, x: none, y: none, z: [layerZ[layer], layerZ[layer]] as [number, number] };
+    for (let i = Math.max(1, layerStart[layer]); i < layerStart[layer + 1]; i++) {
+      if (!OVER_AIR.has(f[i])) continue;
+      const [x, y, u, v] = [p[i * 3 - 3], p[i * 3 - 2], p[i * 3], p[i * 3 + 1]];
+      here.mm += Math.hypot(u - x, v - y);
+      here.x = grow(here.x, [Math.min(x, u), Math.max(x, u)]);
+      here.y = grow(here.y, [Math.min(y, v), Math.max(y, v)]);
+    }
+    if (here.mm < 3) continue;
+    const before = found.at(-1);
+    if (before && last === layer - 1) {
+      before.mm += here.mm;
+      for (const axis of ['x', 'y', 'z'] as const) before[axis] = grow(before[axis], here[axis]);
+    } else found.push(here);
+    last = layer;
+  }
+  const text = ([from, to]: [number, number]) =>
+    [...new Set([from, to].map((v) => Number(v.toFixed(1))))].join(' to ');
+  // Of many, the largest ones.
+  return found
+    .sort((a, b) => b.mm - a.mm)
+    .slice(0, 8)
+    .sort((a, b) => a.z[0] - b.z[0])
+    .map(({ x, y, z }) => ({ height_mm: text(z), x_mm: text(x), y_mm: text(y) }));
+}
+
 const sum = (a: number[]) => a.reduce((x, y) => x + y, 0);
 
 /** Notes that come with every slice for these printers and ask for nothing. */
 const NOISE = /timelapse|^\s*$/i;
+
+/** What the engine calls it when something hangs in the air, and what that means for the print. */
+const HANGS =
+  /^It seems object (.+) has (?:a )?(floating cantilever|floating regions|large overhangs)/;
+const HANGING: Record<string, (name: string) => string> = {
+  'floating cantilever': (name) =>
+    `Something on ${name} sticks out with nothing below it, so it will sag.`,
+  'floating regions': (name) =>
+    `Something on ${name} begins in mid-air, so there is nothing to print it on.`,
+  'large overhangs': (name) => `${name} has wide overhangs, which may sag.`,
+};
+
+const hangingIn = (warnings: string[]) =>
+  warnings.flatMap((w) => {
+    const [, name, what] = HANGS.exec(w) ?? [];
+    return what ? [HANGING[what](name)] : [];
+  });
 
 const TOWER = 'Prime tower';
 
@@ -67,6 +134,9 @@ export function summarize(result: SliceResult, config: Config): Summary {
     ),
   );
   const model = modelSeconds(result.gcode);
+  const warnings = [...new Set(result.report.warnings.map((w) => w.message.trim()))].filter(
+    (w) => !NOISE.test(w),
+  );
   s = {
     seconds: stats.printTimeSec,
     prepareSeconds: model === null ? 0 : Math.max(0, stats.printTimeSec - model),
@@ -88,9 +158,8 @@ export function summarize(result: SliceResult, config: Config): Summary {
     },
     kinds: kindsOf(seconds.roles, seconds.travel),
     supports: result.toolpath.feature.includes(FEATURES.indexOf('Support')),
-    warnings: [
-      ...new Set(result.report.warnings.map((w) => w.message.trim()).filter((m) => !NOISE.test(m))),
-    ],
+    hanging: hangingIn(warnings),
+    warnings: warnings.filter((w) => !HANGS.test(w)),
   };
   cache.set(result, s);
   return s;
@@ -217,6 +286,7 @@ export function estimate(
     },
     kinds: new Map(),
     supports: n.supports,
+    hanging: [],
     warnings: [],
     without: known ? [] : missing.filter((m) => m !== 'fuzzy skin'),
   };

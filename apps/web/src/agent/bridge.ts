@@ -1,0 +1,192 @@
+/**
+ * Lets Claude and other agents work in this page. On the user's computer runs a small program that
+ * speaks MCP with them. This page keeps a request open to it, through which it hears what they want.
+ * The website only does that once its user has connected it, and the browser asks them, too.
+ */
+import { PORT } from '@alpaca/local/site';
+import type { Answer, Call, Order } from '@alpaca/local/types';
+import { execute } from '../commands/registry.ts';
+import { isLocal, linesOf, proof } from '../local/client.ts';
+import { app, set, useApp } from '../project/store.ts';
+import { agentCommand, describeCommands } from './describe.ts';
+import { takePicture } from './picture.ts';
+
+const KEY = 'alpaca-agents';
+const ID = 'alpaca-page';
+/** So often it looks for the program, which may start later than the page. */
+const LOOK_MS = 5000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+const program = `${isLocal ? '' : `http://127.0.0.1:${PORT}`}/api/agent/`;
+
+const change = (more: Partial<ReturnType<typeof app>['agents']>) =>
+  set((s) => ({ agents: { ...s.agents, ...more } }));
+
+/** Without headers of its own on the website, so that the browser doesn't have to ask first. */
+async function send(path: string, body: BodyInit, signal?: AbortSignal): Promise<Response> {
+  const response = await fetch(program + path, { method: 'POST', body, signal, headers: proof });
+  if (response.ok) return response;
+  const { error } = await response.json().catch(() => ({ error: null }));
+  throw Object.assign(new Error(error ?? `Error ${response.status}`), { code: response.status });
+}
+
+let me = '';
+/** The same after a reload, so that agents go on where they were. */
+function myName(anew = false): string {
+  if (anew || !me) {
+    me =
+      (!anew && sessionStorage.getItem(ID)) || Math.random().toString(36).slice(2).padEnd(12, '0');
+    sessionStorage.setItem(ID, me);
+  }
+  return me;
+}
+
+/** What only agents outside of the browser need: they see neither the page nor its list of tools. */
+const extra = new Map([describeCommands, takePicture].map((c) => [c.name, c]));
+
+const running = new Map<string, AbortController>();
+
+async function take({ id, name, input, outside }: Call) {
+  const abort = new AbortController();
+  running.set(id, abort);
+  const say = (answer: Answer) => send(`answer/${id}`, JSON.stringify(answer)).catch(() => {});
+  let last = 0;
+  // At once, so that the program knows that this page isn't asleep.
+  say({ percent: 0 });
+  const progress = useApp.subscribe(({ job }) => {
+    if (!job || job.percent < last + 5) return;
+    last = job.percent;
+    say({ percent: last });
+  });
+  try {
+    const def = extra.get(name) ?? agentCommand(name);
+    if (!def)
+      throw new Error(`There is no command ${name}. describe_commands without names lists them.`);
+    if (def.effect === 'consequential' && !outside)
+      throw new Error(`${name} reaches out of the slicer, so it has a tool of its own.`);
+    change({ doing: def.title });
+    const result = await execute(def, input, {
+      byAgent: true,
+      signal: abort.signal,
+      save: async (file, bytes) => {
+        const body = new Blob([bytes as Uint8Array<ArrayBuffer>]);
+        const response = await send(`file/${id}?name=${encodeURIComponent(file)}`, body);
+        return (await response.json()).path;
+      },
+    });
+    await say({ result: result ?? { ok: true } });
+  } catch (e) {
+    await say({ error: e instanceof Error ? e.message : String(e) });
+  } finally {
+    progress();
+    running.delete(id);
+    if (!running.size) change({ doing: null });
+  }
+}
+
+/** The connection to the program, as long as there is one. */
+let line: AbortController | null = null;
+/** Other pages are enough, as long as nobody looks at this one. */
+let enough = false;
+
+function obey(order: Order) {
+  if (order.who) change({ who: order.who, here: !!order.here });
+  if (order.stop) running.get(order.stop)?.abort();
+  if (order.call) take(order.call);
+  if (order.enough) {
+    enough = true;
+    line?.abort();
+  }
+}
+
+/** Browsers that ask before a page may reach programs on the computer remember a no. */
+async function refused(): Promise<boolean> {
+  try {
+    const name = 'loopback-network' as PermissionName;
+    return (await navigator.permissions.query({ name })).state === 'denied';
+  } catch {
+    return false;
+  }
+}
+
+/** Stays connected as long as it can. Returns whether it was. */
+async function listen(): Promise<boolean> {
+  let came = false;
+  line = new AbortController();
+  try {
+    let response: Response;
+    try {
+      response = await send('page', JSON.stringify({ id: myName() }), line.signal);
+    } catch (e) {
+      // A copy of this tab has the same name.
+      if ((e as { code?: number }).code !== 409) throw e;
+      response = await send('page', JSON.stringify({ id: myName(true) }), line.signal);
+    }
+    came = true;
+    change({ refused: false });
+    for await (const order of linesOf(response)) obey(order);
+  } catch {
+    // The program isn't there, or it has just ended.
+  } finally {
+    line = null;
+    for (const abort of running.values()) abort.abort();
+    change({ who: [], here: false, refused: !came && !isLocal && (await refused()) });
+  }
+  return came;
+}
+
+let wake = () => {};
+const rest = (ms: number) =>
+  new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    wake = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+  });
+
+let looking = false;
+async function keepLooking() {
+  if (looking) return wake();
+  looking = true;
+  let pause = 250;
+  while (app().agents.wanted) {
+    pause = (await listen()) ? 250 : Math.min(pause * 2, LOOK_MS);
+    if (app().agents.wanted) await rest(enough && document.hidden ? DAY_MS : pause);
+    enough = false;
+  }
+  looking = false;
+}
+
+/** The user wants agents to work here, from now on. */
+export function connectAgents() {
+  localStorage.setItem(KEY, 'on');
+  change({ wanted: true });
+  keepLooking();
+}
+
+export function disconnectAgents() {
+  localStorage.removeItem(KEY);
+  change({ wanted: false });
+  line?.abort();
+  wake();
+}
+
+/** The user wants them in this page, and not in the other one. */
+export const workHere = () => send('choose', JSON.stringify({ id: myName() })).then(() => {});
+
+/** Connects a page that agents may work in without another question. */
+export function startBridge() {
+  // The program opens the website with this, if agents worked there the last time.
+  const called = location.hash === '#agents';
+  if (called) history.replaceState(null, '', location.pathname + location.search);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden || !app().agents.wanted) return;
+    if (line) send('look', JSON.stringify({ id: myName() })).catch(() => {});
+    else wake();
+  });
+  if (isLocal || called || localStorage.getItem(KEY)) {
+    change({ wanted: true });
+    keepLooking();
+  }
+}

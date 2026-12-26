@@ -11,12 +11,10 @@ const token =
     : document.querySelector<HTMLMetaElement>('meta[name="alpaca-local"]')?.content;
 
 export const isLocal = !!token;
+export const proof: Record<string, string> = token ? { 'X-Alpaca-Token': token } : {};
 
 async function ask(path: string, init: RequestInit = {}): Promise<Response> {
-  const response = await fetch(`/api/${path}`, {
-    ...init,
-    headers: { 'X-Alpaca-Token': token ?? '' },
-  }).catch((e: Error) => {
+  const response = await fetch(`/api/${path}`, { ...init, headers: proof }).catch((e: Error) => {
     throw new Error(
       e.name === 'AbortError'
         ? 'Cancelled'
@@ -45,6 +43,19 @@ export const openInStudio = (file: string, bytes: Uint8Array) =>
 export const startOn = (printer: string, job: Start) =>
   post(`${at(printer)}/start`, JSON.stringify(job));
 
+/** An answer that goes on, one line after the other. */
+export async function* linesOf(response: Response): AsyncGenerator<any> {
+  const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
+  let rest = '';
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) return;
+    const lines = (rest + value).split('\n');
+    rest = lines.pop()!;
+    for (const line of lines) if (line) yield JSON.parse(line);
+  }
+}
+
 /** The server answers line by line while the file is on its way. Says if it took another's place. */
 export async function saveOnCard(
   printer: string,
@@ -55,21 +66,12 @@ export async function saveOnCard(
 ): Promise<{ replaced: boolean }> {
   const body = bytes as Uint8Array<ArrayBuffer>;
   const response = await post(named(`${at(printer)}/card`, file), body, signal);
-  const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
-  let rest = '';
   let saved: { replaced: boolean } | null = null;
   try {
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      const lines = (rest + value).split('\n');
-      rest = lines.pop()!;
-      for (const line of lines) {
-        const { percent, ok, error, replaced } = JSON.parse(line);
-        if (error) throw new Error(error);
-        if (percent !== undefined) progress(percent);
-        if (ok) saved = { replaced: !!replaced };
-      }
+    for await (const { percent, ok, error, replaced } of linesOf(response)) {
+      if (error) throw new Error(error);
+      if (percent !== undefined) progress(percent);
+      if (ok) saved = { replaced: !!replaced };
     }
   } catch (e) {
     throw signal.aborted ? new Error('Cancelled') : e;

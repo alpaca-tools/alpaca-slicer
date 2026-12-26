@@ -215,7 +215,7 @@ export const paintObject = command({
   name: 'paint_object',
   title: 'Paint an object',
   description:
-    'Paints the surface of an object with another filament, for prints in several colours. The conditions narrow down where; all that are given must be met, and without any the whole object is painted. For example {"filament": 2, "facing": "up"} colours the top sides, {"filament": 2, "from_height": 10, "to_height": 12} a ring. Every layer with a second colour costs a filament change, which takes about 1.5 minutes and some waste, so colours that share few layers print much faster. Returns how much of the surface each filament has.',
+    'Paints the surface of an object with another filament, for prints in several colours. The conditions narrow down where; all that are given must be met, and without any the whole object is painted. For example {"filament": 2, "facing": "up"} colours the top sides, {"filament": 2, "from_height": 10, "to_height": 12} a ring. Every layer with a second colour costs a filament change, which takes about 1.5 minutes and some waste, so colours that share few layers print much faster. When all above a height gets the same colour, set_layer_event does it with a single change. Returns how much of the surface each filament has.',
   input: z.object({
     filament: z
       .number()

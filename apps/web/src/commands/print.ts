@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { jobKey } from '../engine/job.ts';
 import { liveSettled } from '../engine/live.ts';
 import { isFresh, printedOn, shownPreview } from '../engine/preview.ts';
-import { duration, estimate, type Summary, summarize } from '../engine/result.ts';
+import { duration, estimate, overAir, type Summary, summarize } from '../engine/result.ts';
 import { cancelSlice, slicePlate } from '../engine/slicing.ts';
 import { isLocal } from '../local/client.ts';
 import { modelFile, projectFile } from '../project/export.ts';
@@ -75,6 +75,14 @@ export function describeResult(result: PlateResult) {
     ...describe(r),
     has_supports: r.supports,
     ...(r.warnings.length ? { warnings: r.warnings } : {}),
+    ...(r.hanging.length
+      ? {
+          hanging: r.hanging,
+          where: overAir(result.exact!.toolpath),
+          what_helps:
+            'Another position (orient_objects finds one that needs little support), or supports: change_settings with enable_support.',
+        }
+      : {}),
   };
 }
 
@@ -98,55 +106,58 @@ function describePlate(plate: string) {
   };
 }
 
+/** The whole state of the project, for agents. */
+export async function describeProject() {
+  await liveSettled();
+  const s = loaded();
+  const { project } = s;
+  return {
+    name: project.name,
+    printer: project.printer.preset,
+    quality: project.process.preset,
+    ...(project.adaptive !== undefined
+      ? { variable_layer_height: { pace: project.adaptive } }
+      : {}),
+    filaments: project.filaments.map((f, i) => ({
+      number: i + 1,
+      preset: f.preset,
+      color: f.color,
+    })),
+    plate_type: project.bedType,
+    changed_settings: changedSettings(project).map(({ key, where }) => {
+      const v = valueAt(s.schema, s.catalog, project, key, where);
+      return {
+        key,
+        name: nameOf(key, s.schema.options[key]),
+        value: spoken(v.value),
+        preset_value: spoken(v.before),
+        ...(where.slot !== undefined ? { filament: where.slot + 1 } : {}),
+      };
+    }),
+    shown_plate: plateBy(undefined).number,
+    plates: project.plates.map((p, i) => ({
+      number: i + 1,
+      ...(p.name ? { name: p.name } : {}),
+      objects: itemsOn(project, p.id).map(describeItem),
+      ...(p.events.length ? { layer_events: describeEvents(p.id) } : {}),
+      ...(s.towers[p.id]
+        ? { prime_tower: { corner_mm: s.towers[p.id]!.position, fits: s.towers[p.id]!.fits } }
+        : {}),
+      ...describePlate(p.id),
+    })),
+    selected: s.selection,
+  };
+}
+
 export const getProject = command({
   name: 'get_project',
   title: 'Look at the project',
   description:
-    'Returns the whole state: printer, quality, filaments, plates with their objects (id, name, size, position), changed settings and the slicing result, or a quick estimate as long as the shown plate isn’t sliced. Call it first, and again whenever the user may have changed something.',
+    'Returns the whole state: printer, quality, filaments, plates with their objects (id, name, size, position), changed settings and the slicing result, or a quick estimate as long as the shown plate isn’t sliced. `flat_on_bed_mm2` is how much of an object lies flat on the bed; with next to nothing there it won’t hold. Call it first, and again whenever the user may have changed something.',
   input: z.object({}),
   effect: 'none',
   untrusted: true,
-  async run() {
-    await liveSettled();
-    const s = loaded();
-    const { project } = s;
-    return {
-      name: project.name,
-      printer: project.printer.preset,
-      quality: project.process.preset,
-      ...(project.adaptive !== undefined
-        ? { variable_layer_height: { pace: project.adaptive } }
-        : {}),
-      filaments: project.filaments.map((f, i) => ({
-        number: i + 1,
-        preset: f.preset,
-        color: f.color,
-      })),
-      plate_type: project.bedType,
-      changed_settings: changedSettings(project).map(({ key, where }) => {
-        const v = valueAt(s.schema, s.catalog, project, key, where);
-        return {
-          key,
-          name: nameOf(key, s.schema.options[key]),
-          value: spoken(v.value),
-          preset_value: spoken(v.before),
-          ...(where.slot !== undefined ? { filament: where.slot + 1 } : {}),
-        };
-      }),
-      shown_plate: plateBy(undefined).number,
-      plates: project.plates.map((p, i) => ({
-        number: i + 1,
-        ...(p.name ? { name: p.name } : {}),
-        objects: itemsOn(project, p.id).map(describeItem),
-        ...(p.events.length ? { layer_events: describeEvents(p.id) } : {}),
-        ...(s.towers[p.id]
-          ? { prime_tower: { corner_mm: s.towers[p.id]!.position, fits: s.towers[p.id]!.fits } }
-          : {}),
-        ...describePlate(p.id),
-      })),
-      selected: s.selection,
-    };
-  },
+  run: describeProject,
 });
 
 export const slicePlateCommand = command({
@@ -266,7 +277,8 @@ export const showLayers = command({
     return {
       layer: shown + 1,
       of: last + 1,
-      height_mm: round(preview.z[shown]),
+      from_mm: shown ? round(preview.z[shown - 1]) : 0,
+      to_mm: round(preview.z[shown]),
       printed_here: printedOn(preview, shown),
       exact: isFresh(app().plate),
     };
@@ -291,11 +303,12 @@ export async function sliced(plate: string) {
   return result.exact;
 }
 
-/** After the project, with the number of the plate if there are several. */
-export function fileName(ending: string, plate?: number) {
+/** As someone wants it, or after the project, with the number of the plate if there are several. */
+export function fileName(ending: string, plate?: number, wanted = '') {
   const { name, plates } = app().project;
-  const plain = name.replace(/[\\/:*?"<>|\p{Cc}]+/gu, '-').replace(/^[.\s]+/, '');
-  const number = plate && plates.length > 1 ? `-plate-${plate}` : '';
+  const own = wanted.replace(/(\.gcode)?\.(3mf|gcode|stl)$/i, '');
+  const plain = (own || name).replace(/[\\/:*?"<>|\p{Cc}]+/gu, '-').replace(/^[.\s]+/, '');
+  const number = !own && plate && plates.length > 1 ? `-plate-${plate}` : '';
   return `${plain.slice(0, 80) || 'Print'}${number}.${ending}`;
 }
 
@@ -322,12 +335,19 @@ export const exportFile = command({
   title: 'Save a file',
   description:
     'Saves a file to the user’s downloads folder. “gcode.3mf” is the sliced plate for Bambu printers and Bambu Studio (the usual choice), “gcode” the plain G-code, “project” a 3MF with all plates and settings to go on working later, “stl” the models of the plate. Slices first when needed.',
-  input: z.object({ format: z.enum(FORMATS).default('gcode.3mf'), plate: plateNumber }),
+  input: z.object({
+    format: z.enum(FORMATS).default('gcode.3mf'),
+    plate: plateNumber,
+    name: z.string().max(120).optional().describe('What to call it. Default: like the project'),
+  }),
   effect: 'consequential',
-  async run({ format, plate }) {
+  async run({ format, plate, name: wanted }, context) {
     const target = plateBy(plate);
     const { schema, catalog, project } = loaded();
-    const name = format === 'project' ? fileName('3mf') : fileName(format, target.number);
+    const name =
+      format === 'project'
+        ? fileName('3mf', undefined, wanted)
+        : fileName(format, target.number, wanted);
     let bytes: Uint8Array;
     if (format === 'project') {
       if (!project.items.length) throw new Error('The project is empty.');
@@ -341,9 +361,17 @@ export const exportFile = command({
     } else if (format === 'stl') bytes = modelFile(project, target.plate.id);
     else if (format === 'gcode') bytes = signGcode((await sliced(target.plate.id)).gcode);
     else bytes = await plateFile(target.plate.id);
-    save(name, bytes);
-    notify(`Saved ${name}.`);
-    return { saved: name, size_mb: round(bytes.length / 1e6) };
+    const path = await context.save?.(name, bytes);
+    if (!path) save(name, bytes);
+    // Files that are there already keep their name, so this one may have got another.
+    const saved = path?.split(/[\\/]/).at(-1) ?? name;
+    notify(`Saved ${saved}.`);
+    return {
+      saved,
+      ...(path ? { path } : {}),
+      size_mb: round(bytes.length / 1e6),
+      ...(saved === name ? {} : { note: `There was a ${name} already. It is still there.` }),
+    };
   },
 });
 

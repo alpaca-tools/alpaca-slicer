@@ -4,23 +4,26 @@
  *
  *   - It only listens on this computer, and only answers to the name “localhost”. A website whose
  *     name points here gets nothing.
- *   - The page gets a password that is new with each start. No other website can read it, or send it
- *     along without the browser asking this server first, which it never allows.
+ *   - The page gets a password. No other website can read it, or send it along without the browser
+ *     asking this server first, which it never allows.
  *   - No other page can put this one into a frame to trick someone into a click.
  */
-import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
 import { basename, extname, join, normalize, sep } from 'node:path';
+import { Readable } from 'node:stream';
+import { agentRoutes, type Doors } from './agent-routes.ts';
+import { bodyOf, FRESH, HEADERS, LIVE, same, sendJson, startLines } from './http.ts';
 import type { Printer } from './printers.ts';
+import { Refusal } from './refusal.ts';
 import type { Studio } from './studio.ts';
 import type { Setup, Start, Status } from './types.ts';
 
 export interface World {
-  /** The built app. */
-  dist: string;
+  /** The built app. Null for what the website has, so that it is never an old one. */
+  dist: string | null;
   studio: Studio | null;
   printers(): Printer[];
   status(p: Printer): Promise<Status>;
@@ -31,15 +34,6 @@ export interface World {
     watch: { progress(percent: number): void; signal: AbortSignal },
   ): Promise<{ replaced: boolean }>;
   start(p: Printer, s: Start): Promise<void>;
-}
-
-/** What went wrong because of the request; anything else is this server's own fault. */
-class Refusal extends Error {
-  code: number;
-  constructor(code: number, message: string) {
-    super(message);
-    this.code = code;
-  }
 }
 
 const TYPES: Record<string, string> = {
@@ -55,41 +49,13 @@ const TYPES: Record<string, string> = {
   '.txt': 'text/plain; charset=utf-8',
 };
 
-const policy = (scripts: string) =>
-  [
-    "default-src 'self'",
-    `script-src 'self' ${scripts}`,
-    "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' blob: data:",
-    // Models can be opened from any address.
-    "connect-src 'self' blob: data: http: https:",
-    "object-src 'none'",
-    "base-uri 'none'",
-    "form-action 'none'",
-    "frame-ancestors 'none'",
-  ].join('; ');
-
-/** The first two let the engine use threads. */
-const HEADERS = {
-  'Cross-Origin-Opener-Policy': 'same-origin',
-  'Cross-Origin-Embedder-Policy': 'require-corp',
-  'Cross-Origin-Resource-Policy': 'same-origin',
-  'Content-Security-Policy': policy("'wasm-unsafe-eval'"),
-  'X-Content-Type-Options': 'nosniff',
-  'Referrer-Policy': 'no-referrer',
-};
-
-/** Clipper builds functions from text. It runs in a worker, which never gets to see the password. */
-const LIVE = { 'Content-Security-Policy': policy("'wasm-unsafe-eval' 'unsafe-eval'") };
 const isLive = (file: string) => /^live-worker-[\w-]+\.js$/.test(basename(file));
-
-const FRESH = { 'Cache-Control': 'no-store' };
 
 const FOLDER = 'alpaca-slicer-';
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** A folder for what Bambu Studio opens. Those of earlier days have served their purpose. */
-async function newFolder(): Promise<string> {
+export async function newFolder(): Promise<string> {
   for (const name of await readdir(tmpdir())) {
     if (!name.startsWith(FOLDER)) continue;
     const old = join(tmpdir(), name);
@@ -98,19 +64,6 @@ async function newFolder(): Promise<string> {
       await rm(old, { recursive: true, force: true }).catch(() => {});
   }
   return mkdtemp(join(tmpdir(), FOLDER));
-}
-
-const LARGEST = 512 * 1024 * 1024;
-
-async function bodyOf(req: IncomingMessage, largest = LARGEST): Promise<Buffer> {
-  const pieces: Buffer[] = [];
-  let size = 0;
-  for await (const piece of req) {
-    size += piece.length;
-    if (size > largest) throw new Refusal(413, 'The file is too large.');
-    pieces.push(piece);
-  }
-  return Buffer.concat(pieces);
 }
 
 /** Sliced plates only, without a way to any other folder. */
@@ -142,7 +95,8 @@ function jobOf(body: Buffer): Start {
   };
 }
 
-export function createApp(world: World, token = randomBytes(24).toString('base64url')): Server {
+export function createApp(world: World, doors: Doors): Server {
+  const { token, site } = doors;
   /** Bambu Studio reads a file when it has the time for it, so each keeps a folder of its own. */
   let folder: Promise<string> | null = null;
   let files = 0;
@@ -165,23 +119,17 @@ export function createApp(world: World, token = randomBytes(24).toString('base64
 
   function guardApi(req: IncomingMessage, home: string) {
     const { origin } = req.headers;
-    const site = req.headers['sec-fetch-site'];
-    const given = Buffer.from(String(req.headers['x-alpaca-token'] ?? ''));
-    const wanted = Buffer.from(token);
+    const from = req.headers['sec-fetch-site'];
     if (
       (origin !== undefined && origin !== home) ||
-      (site !== undefined && site !== 'same-origin') ||
-      given.length !== wanted.length ||
-      !timingSafeEqual(given, wanted)
+      (from !== undefined && from !== 'same-origin') ||
+      !same(req.headers['x-alpaca-token'], token)
     )
       throw new Refusal(403, 'Only the page from this server may do that. Reload it.');
   }
 
   async function api(req: IncomingMessage, res: ServerResponse, url: URL) {
-    const json = (value: unknown) => {
-      res.writeHead(200, { ...HEADERS, ...FRESH, 'Content-Type': 'application/json' });
-      res.end(JSON.stringify(value));
-    };
+    const json = (value: unknown) => sendJson(res, value);
     const [what, name, ...rest] = url.pathname.split('/').slice(2).map(decodeURIComponent);
     const route = `${req.method} ${[what, ...(name ? ['*'] : []), ...rest].join('/')}`;
     switch (route) {
@@ -222,8 +170,7 @@ export function createApp(world: World, token = randomBytes(24).toString('base64
           // It reads what it prints from the same card.
           if (state === 'printing' || state === 'paused')
             throw new Refusal(409, `“${p.name}” is printing. Save it there once that is done.`);
-          res.writeHead(200, { ...HEADERS, ...FRESH, 'Content-Type': 'application/x-ndjson' });
-          const line = (value: unknown) => res.write(`${JSON.stringify(value)}\n`);
+          const line = startLines(res);
           line({ percent: 0 });
           await world
             .save(p, file, bytes, {
@@ -258,20 +205,51 @@ export function createApp(world: World, token = randomBytes(24).toString('base64
     throw new Refusal(404, 'There is nothing here.');
   }
 
+  function sendPage(res: ServerResponse, html: string) {
+    const tag = `<meta name="alpaca-local" content="${token}" />`;
+    res.writeHead(200, { ...HEADERS, ...FRESH, 'Content-Type': TYPES['.html'] });
+    res.end(html.replace('</head>', `${tag}</head>`));
+  }
+
+  /** The browser keeps what it gets and only asks if it has changed, so this doesn't have to. */
+  async function fromSite(req: IncomingMessage, res: ServerResponse, url: URL) {
+    const start = /\/(index\.html)?$/.test(url.pathname);
+    const known = req.headers['if-none-match'];
+    const answer = await fetch(`${site}${url.pathname}`, {
+      method: start ? 'GET' : req.method,
+      headers: known && !start ? { 'If-None-Match': known } : {},
+      redirect: 'error',
+    }).catch(() => {
+      throw new Refusal(502, 'The slicer can’t be loaded. Is this computer offline?');
+    });
+    if (!answer.ok && answer.status !== 304) throw new Refusal(404, 'There is nothing here.');
+    if (start) return sendPage(res, await answer.text());
+    const version = answer.headers.get('etag');
+    const type = TYPES[extname(url.pathname)] ?? answer.headers.get('content-type');
+    res.writeHead(answer.status, {
+      ...HEADERS,
+      ...(isLive(url.pathname) ? LIVE : {}),
+      ...(version ? { ETag: version } : {}),
+      ...(answer.status === 200 && type ? { 'Content-Type': type } : {}),
+      'Cache-Control': 'no-cache',
+    });
+    if (!answer.body || req.method === 'HEAD') return res.end();
+    Readable.fromWeb(answer.body as import('node:stream/web').ReadableStream)
+      .on('error', () => res.destroy())
+      .pipe(res);
+  }
+
   async function page(req: IncomingMessage, res: ServerResponse, url: URL) {
     if (req.method !== 'GET' && req.method !== 'HEAD') throw new Refusal(405, 'Only for reading.');
+    const { dist } = world;
+    if (!dist) return fromSite(req, res, url);
     const path = normalize(decodeURIComponent(url.pathname));
-    const file = join(world.dist, path.endsWith(sep) ? `${path}index.html` : path);
-    if (!file.startsWith(world.dist + sep)) throw new Refusal(404, 'There is nothing here.');
+    const file = join(dist, path.endsWith(sep) ? `${path}index.html` : path);
+    if (!file.startsWith(dist + sep)) throw new Refusal(404, 'There is nothing here.');
     const info = await stat(file).catch(() => null);
     if (!info?.isFile()) throw new Refusal(404, 'There is nothing here.');
     const type = TYPES[extname(file)] ?? 'application/octet-stream';
-    if (file.endsWith('index.html')) {
-      const html = await readFile(file, 'utf8');
-      const tag = `<meta name="alpaca-local" content="${token}" />`;
-      res.writeHead(200, { ...HEADERS, ...FRESH, 'Content-Type': type });
-      return res.end(html.replace('</head>', `${tag}</head>`));
-    }
+    if (file.endsWith('index.html')) return sendPage(res, await readFile(file, 'utf8'));
     const version = `"${info.size}-${Math.trunc(info.mtimeMs)}"`;
     const headers = {
       ...HEADERS,
@@ -293,8 +271,11 @@ export function createApp(world: World, token = randomBytes(24).toString('base64
   const server = createServer(async (req, res) => {
     try {
       const home = guard(req);
-      const url = new URL(req.url ?? '/', home);
-      if (url.pathname.startsWith('/api/')) {
+      // Put together like this, a path that starts with “//” can't name another host.
+      const url = new URL(`${home}${req.url}`);
+      if (url.origin !== home) throw new Refusal(400, 'That is not an address.');
+      if (url.pathname.startsWith('/api/agent/')) await agentRoutes(req, res, url, doors);
+      else if (url.pathname.startsWith('/api/')) {
         guardApi(req, home);
         await api(req, res, url);
       } else await page(req, res, url);

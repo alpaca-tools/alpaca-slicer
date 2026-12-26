@@ -125,6 +125,33 @@ export const sizeOf = (b: Box): Vec3 => [
   b.max[2] - b.min[2],
 ];
 
+/** Meshes are never quite flat. */
+const FLAT = 0.02;
+
+/** How many mm² of an object lie flat on the bed. */
+export function areaOnBed(item: Item): number {
+  const floor = itemBox(item).min[2] + FLAT;
+  if (Math.abs(floor - FLAT) > FLAT) return 0;
+  let area = 0;
+  for (const part of item.parts) {
+    if (part.type !== 'part') continue;
+    const { positions: p, indices } = getMesh(part.mesh);
+    const m = partOnPlate(item, part);
+    const at = (row: number, i: number) =>
+      m[row] * p[i] + m[row + 4] * p[i + 1] + m[row + 8] * p[i + 2] + m[row + 12];
+    for (let t = 0; t < indices.length; t += 3) {
+      const a = indices[t] * 3;
+      if (at(2, a) > floor) continue;
+      const b = indices[t + 1] * 3;
+      const c = indices[t + 2] * 3;
+      if (at(2, b) > floor || at(2, c) > floor) continue;
+      const [x, y] = [at(0, a), at(1, a)];
+      area += Math.abs((at(0, b) - x) * (at(1, c) - y) - (at(1, b) - y) * (at(0, c) - x)) / 2;
+    }
+  }
+  return area;
+}
+
 /** Moves the object up or down so that it stands on the bed. */
 export function dropped(item: Item): Item {
   const lift = itemBox(item).min[2];

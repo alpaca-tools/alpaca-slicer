@@ -11,12 +11,14 @@ import {
 import { type EngineModule, tool } from '../src/engine/core.ts';
 import { jobFor } from '../src/engine/job.ts';
 import { endsOf, endsOn } from '../src/engine/layers.ts';
+import { overAir, summarize } from '../src/engine/result.ts';
+import type { SliceResult } from '../src/engine/types.ts';
 import { placedAt } from '../src/project/frame.ts';
 import { addMesh, getMesh, partOnPlate } from '../src/project/meshes.ts';
 import { shapeMesh } from '../src/project/shapes.ts';
 import { filled } from '../src/project/spots.ts';
 import { emptyProject } from '../src/project/store.ts';
-import type { Item, Project } from '../src/project/types.ts';
+import type { Item, Part, Project } from '../src/project/types.ts';
 
 /** Where a filament is laid down inside of a square on the bed. */
 function space(gcode: string, tool: number, min: number, max: number) {
@@ -159,6 +161,56 @@ describe.skipIf(!hasEngine())('the engine', () => {
     expect(pieces).toBe(1);
     expect(spot / 36).toBeGreaterThan(0.95);
     expect(rest / 36).toBeLessThan(0.3);
+  });
+
+  it('says what hangs in the air, and at which height', async () => {
+    const { schema, catalog } = loadCatalog();
+    const box = (id: string, size: [number, number, number], x: number, z: number): Part => ({
+      id,
+      name: id,
+      type: 'part',
+      mesh: addMesh(shapeMesh('box', size)),
+      matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, 0, z, 1],
+      settings: {},
+      paint: {},
+    });
+    const gallows: Item = {
+      id: 'a',
+      name: 'Gallows',
+      plate: 'p1',
+      parts: [box('post', [10, 10, 24], 0, 12), box('arm', [25, 10, 4], 17.5, 22)],
+      position: [128, 128, 0],
+      rotation: [0, 0, 0, 1],
+      scale: [1, 1, 1],
+      settings: {},
+      printable: true,
+    };
+    const setup = defaultSetup(schema, catalog);
+    const told = async (changes: Record<string, string>) => {
+      const process = { ...setup.process, changes };
+      const project: Project = { ...emptyProject(), ...setup, process, items: [gallows] };
+      const job = jobFor(project, 'p1', schema, catalog);
+      const { report, gcode } = await runSlice(engine, job);
+      const toolpath = parseGcode(gcode!);
+      const { hanging, warnings } = summarize(
+        { report, gcode, toolpath } as SliceResult,
+        job.config,
+      );
+      return { hanging, warnings, at: overAir(toolpath) };
+    };
+    expect(await told({})).toEqual({
+      hanging: ['Something on Gallows sticks out with nothing below it, so it will sag.'],
+      warnings: [],
+      at: [{ height_mm: '20.2', x_mm: expect.any(String), y_mm: expect.any(String) }],
+    });
+    const [{ x_mm, y_mm }] = (await told({})).at;
+    // The arm reaches from 133 to 158 mm, and is 10 mm wide.
+    const [x, y] = [x_mm, y_mm].map((v) => v.split(' to ').map(Number));
+    expect({ x, y }).toEqual({
+      x: [expect.closeTo(133, -0.5), expect.closeTo(157.8, 0)],
+      y: [expect.closeTo(123.2, 0), expect.closeTo(132.8, 0)],
+    });
+    expect((await told({ enable_support: '1' })).hanging).toEqual([]);
   });
 
   describe('with layers that follow the shape', () => {

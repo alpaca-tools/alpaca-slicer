@@ -23,7 +23,7 @@ import { configOf } from '../settings/edit.ts';
 import { num } from '../settings/values.ts';
 import { freeName, keep, objectInput, oneItem, placePart, point, report } from './parts.ts';
 import { act, command } from './registry.ts';
-import { findPart, loaded, round } from './shared.ts';
+import { loaded, partCalled, round } from './shared.ts';
 
 /** What counts in an object where nothing else is said. */
 function configFor(item: Item): Config {
@@ -54,10 +54,10 @@ export const strengthen = command({
   name: 'strengthen',
   title: 'Strengthen a spot',
   description:
-    'Makes one place of an object stronger, for example where it would break or where a screw goes: everything within a ball around a point is filled. Nothing of it shows on the outside. {"center_mm": [128, 120, 30], "size_mm": 20} makes a new spot; positions are in mm on the plate, and get_project tells where objects are. Every spot has a name (“Strong spot 2”) and an id: give it as `spot` to move or change just that one, or to delete_part as `part` to remove it.',
+    'Makes one place of an object stronger, for example where it would break or where a screw goes: everything within a ball around a point is filled. Holes in it stay open, and nothing of it shows on the outside. {"center_mm": [128, 120, 30], "size_mm": 20} makes a new spot; positions are in mm on the plate. Every spot turns and moves along with its object. It has a name (“Strong spot 2”) and an id: give it as `existing_spot` to move or change just that one, or to delete_part as `part` to remove it.',
   input: z.object({
     object: objectInput,
-    spot: z
+    existing_spot: z
       .string()
       .optional()
       .describe(
@@ -71,7 +71,9 @@ export const strengthen = command({
       .min(1)
       .max(1000)
       .optional()
-      .describe('How far it goes across. Leave out for what suits the object'),
+      .describe(
+        'How far it goes across, for a screw as far as it goes in. Leave out for what suits the object',
+      ),
     infill_percent: z
       .number()
       .min(LEAST_FILL)
@@ -82,9 +84,15 @@ export const strengthen = command({
       ),
   }),
   effect: 'modifies',
-  run({ object, spot, center_mm: center, size_mm, infill_percent: fill }) {
+  run({ object, existing_spot: spot, center_mm: center, size_mm, infill_percent: fill }) {
     const item = oneItem(object);
-    const old = spot === undefined ? null : findPart(item, spot);
+    const old = spot === undefined ? null : partCalled(item, spot);
+    if (old === undefined) {
+      const spots = item.parts.filter(isSpot).map((p) => `“${p.name}” (${p.id})`);
+      throw new Error(
+        `“${item.name}” has no spot “${spot}”. Leave \`existing_spot\` out to make a new one${spots.length ? `, or take one of these: ${spots.join(', ')}` : ''}.`,
+      );
+    }
     if (old && !isSpot(old))
       throw new Error(`“${old.name}” is no strong spot. Use change_part and change_settings.`);
     let part: Part;

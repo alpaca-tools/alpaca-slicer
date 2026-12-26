@@ -1,6 +1,7 @@
 import { createRoot } from 'react-dom/client';
 import '@fontsource-variable/recursive/casl.css';
 import './ui/style.css';
+import { startBridge } from './agent/bridge.ts';
 import { startAgent } from './agent/webmcp.ts';
 import { boot } from './boot.ts';
 import './commands/cut.ts';
@@ -14,4 +15,6 @@ import { isolate } from './isolate.ts';
 import { App } from './ui/App.tsx';
 
 createRoot(document.getElementById('root')!).render(<App />);
-startAgent(isolate().then(boot));
+const ready = isolate().then(boot);
+startAgent(ready);
+ready.then(startBridge);

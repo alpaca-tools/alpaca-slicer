@@ -3,7 +3,7 @@ import { rangeOf } from '../engine/layers.ts';
 import type { Schema } from '../engine/types.ts';
 import { filamentsIn } from '../project/filaments.ts';
 import { frameOf } from '../project/frame.ts';
-import { getMesh, itemBox, sizeOf } from '../project/meshes.ts';
+import { areaOnBed, getMesh, itemBox, sizeOf } from '../project/meshes.ts';
 import { shapeOf } from '../project/shapes.ts';
 import { app, itemsOn, type State } from '../project/store.ts';
 import type { Item, Part } from '../project/types.ts';
@@ -41,11 +41,16 @@ export function findItem(ref: string): Item {
   );
 }
 
-/** A part of an object, by its id or name. */
-export function findPart(item: Item, ref: string): Part {
+/** A part of an object, by its id or name, if there is one. */
+export function partCalled(item: Item, ref: string): Part | undefined {
   const plain = ref.trim().toLowerCase();
-  const found =
-    item.parts.find((p) => p.id === ref) ?? item.parts.find((p) => p.name.toLowerCase() === plain);
+  return (
+    item.parts.find((p) => p.id === ref) ?? item.parts.find((p) => p.name.toLowerCase() === plain)
+  );
+}
+
+export function findPart(item: Item, ref: string): Part {
+  const found = partCalled(item, ref);
   if (found) return found;
   const parts = item.parts.map((p) => `“${p.name}” (${p.id})`).join(', ');
   throw new Error(`“${item.name}” has no part “${ref}”. Its parts: ${parts}.`);
@@ -103,7 +108,8 @@ export function describeItem(item: Item) {
     size_mm: sizeOf(box).map((v) => round(v)),
     center_mm: [0, 1].map((i) => round((box.min[i] + box.max[i]) / 2)),
     bottom_mm: round(box.min[2]),
-    printable: item.printable,
+    flat_on_bed_mm2: Math.round(areaOnBed(item)),
+    ...(item.printable ? {} : { printable: false }),
     ...(app().project.filaments.length > 1 ? { filaments: filamentsIn([item]) } : {}),
     ...(item.parts.length > 1 || item.parts[0].type !== 'part'
       ? { parts: item.parts.map((p) => describePart(item, p)) }

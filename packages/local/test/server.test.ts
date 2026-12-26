@@ -14,6 +14,7 @@ import { join } from 'node:path';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Printer } from '../src/printers.ts';
 import { createApp, plateName, type World } from '../src/server.ts';
+import { KEY, testDoors } from './doors.ts';
 
 const SECRETS = { host: '192.168.7.7', serial: 'SECRETSERIAL', access_code: 'secretcode' };
 const list: Printer[] = [
@@ -89,7 +90,7 @@ beforeEach(async () => {
   vi.resetAllMocks();
   world.status.mockResolvedValue({ state: 'ready', spools: [] });
   world.save.mockResolvedValue({ replaced: false });
-  server = createApp(world);
+  server = createApp(world, testDoors());
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   port = (server.address() as AddressInfo).port;
   const page = await ask('/', { token: null });
@@ -158,14 +159,22 @@ describe('who may use it', () => {
     expect(Object.keys(before.headers).filter((h) => /^access-control/.test(h))).toEqual([]);
   });
 
-  it('is new with each start', async () => {
-    const another = createApp(world);
-    await new Promise<void>((resolve) => another.listen(0, '127.0.0.1', resolve));
-    const { port: other } = another.address() as AddressInfo;
-    const text = await fetch(`http://127.0.0.1:${other}/`).then((r) => r.text());
-    another.close();
-    expect(text).toContain('alpaca-local');
+  it('gives the page a password of its own, and never the key', async () => {
+    for (const path of ['/', '/index.html', '/api/setup', '/api/agent/hello/a-question'])
+      expect((await ask(path)).text, path).not.toContain(KEY);
+    const other = await createApp(world, testDoors({ token: 'another-one' }));
+    await new Promise<void>((resolve) => other.listen(0, '127.0.0.1', resolve));
+    const { port: there } = other.address() as AddressInfo;
+    const text = await fetch(`http://127.0.0.1:${there}/`).then((r) => r.text());
+    other.close();
+    expect(text).toContain('content="another-one"');
     expect(text).not.toContain(token);
+  });
+
+  it('lets no address name another host', async () => {
+    const elsewhere = { headers: { origin: 'http://evil.example' } };
+    for (const path of ['//evil.example/api/setup', '//evil.example/api/agent/hello/a-question'])
+      expect((await ask(path, elsewhere)).status, path).toBeGreaterThanOrEqual(400);
   });
 });
 

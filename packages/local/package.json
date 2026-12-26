@@ -6,13 +6,16 @@
   "type": "module",
   "exports": {
     ".": "./src/main.ts",
+    "./site": "./src/site.ts",
     "./types": "./src/types.ts"
   },
   "dependencies": {
+    "@modelcontextprotocol/server": "^2.6.0",
     "basic-ftp": "^6.2.6",
     "mqtt": "^5.17.0"
   },
   "devDependencies": {
+    "@modelcontextprotocol/client": "^2.6.0",
     "mqtt-packet": "^9.0.2"
   }
 }

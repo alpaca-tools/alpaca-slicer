@@ -37,6 +37,7 @@ import {
 } from './model.ts';
 import { type Hit, Painter } from './painter.ts';
 import { PartView } from './part.ts';
+import { drawRulers } from './rulers.ts';
 import { type Body, Shade } from './shade.ts';
 import { marksOf, Spotter } from './spots.ts';
 import { ToolpathView } from './toolpath.ts';
@@ -80,12 +81,19 @@ const solids = (item: Item) => item.parts.filter((p) => p.type === 'part').lengt
 const RINGS = ['#e5566d', '#2fae7a', '#4a86f0'] as const;
 const HELD = '#ffc53d';
 
+/** How wide the camera sees, in degrees. */
+const WIDE = 32;
+/** So narrow, and from so far away, that things look the same size wherever they are. */
+const STRAIGHT = 0.5;
+/** Of a picture for agents: what they can see well without paying for more. */
+const PICTURE = [1024, 768] as const;
+
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 const night = matchMedia('(prefers-color-scheme: dark)');
 
 export class Viewer {
   readonly renderer: THREE.WebGLRenderer;
-  readonly camera = new THREE.PerspectiveCamera(32, 1, 1, 6000);
+  readonly camera = new THREE.PerspectiveCamera(WIDE, 1, 1, 6000);
   private scene = new THREE.Scene();
   private controls: OrbitControls;
   private turn: TransformControls;
@@ -286,14 +294,20 @@ export class Viewer {
       if (this.frames.length > 600) this.frames.shift();
     }
     this.last = now;
-    this.cutter.turn(this.camera);
-    this.bed.light(this.controls.target, this.camera.position.distanceTo(this.controls.target));
-    this.castShadows();
-    this.renderer.render(this.scene, this.camera);
+    this.draw();
     const { clientWidth, clientHeight } = this.canvas;
     this.grips.place(this.camera, clientWidth, clientHeight);
     this.cutter.follow(this.camera, clientWidth, clientHeight);
     this.spotter.follow(this.camera, clientWidth, clientHeight);
+  }
+
+  private draw() {
+    this.cutter.turn(this.camera);
+    const { camera, controls } = this;
+    const zoom = Math.tan((camera.fov * Math.PI) / 360) / Math.tan((WIDE * Math.PI) / 360);
+    this.bed.light(controls.target, camera.position.distanceTo(controls.target) * zoom);
+    this.castShadows();
+    this.renderer.render(this.scene, this.camera);
   }
 
   /** A print that was just opened grows out of the plate. */
@@ -452,7 +466,7 @@ export class Viewer {
           : isOutside(item, this.size)
             ? 'outside'
             : '';
-      const inside = s.selection.includes(item.id) ? (s.part ?? 'all') : '';
+      const inside = this.through || s.selection.includes(item.id) ? (s.part ?? 'all') : '';
       // Strong spots are hatched where they meet the surface, not shown as bodies.
       const spots = inside || strengthening ? marksOf(item, s.part) : [];
       const marks = strengthening || spots.length ? markOn(item.id, spots) : '';
@@ -468,6 +482,7 @@ export class Viewer {
         surface,
         marks,
         inside,
+        this.through,
         layers,
         growing,
       ].join('|');
@@ -505,7 +520,7 @@ export class Viewer {
           growing,
           marks: solid ? marks : '',
         });
-        view.object.visible = solid || (!surface && (!spot || part.id === inside));
+        view.object.visible = solid || this.through || (!surface && (!spot || part.id === inside));
       }
       for (const id of left) {
         parts.get(id)!.dispose();
@@ -522,6 +537,8 @@ export class Viewer {
     }
   }
 
+  /** For a picture: whatever is inside of the objects shines through. */
+  private through = false;
   /** What `bandsOf` said last. */
   private bands = '';
   /** The layers of an object, to show their lines; nothing where they are not all as high. */
@@ -690,8 +707,13 @@ export class Viewer {
     const s = app();
     const here = itemsOn(s.project, s.plate);
     const picked = here.filter((i) => s.selection.includes(i.id));
+    return this.around(picked.length ? picked : here);
+  }
+
+  /** The box around some objects, or the empty plate. */
+  private around(items: Item[]): THREE.Box3 {
     const box = new THREE.Box3();
-    for (const i of picked.length ? picked : here) {
+    for (const i of items) {
       const b = itemBox(i);
       box.expandByPoint(new THREE.Vector3(...b.min)).expandByPoint(new THREE.Vector3(...b.max));
     }
@@ -700,14 +722,24 @@ export class Viewer {
     return box;
   }
 
-  /** How far away the camera has to be, looking `way` at the middle of a box, to see all of it. */
-  private distanceFor(box: THREE.Box3, way: THREE.Vector3): number {
+  /** The share of the view that text and panels leave free. */
+  private room() {
     const { clientWidth: w, clientHeight: h } = this.canvas;
+    return {
+      up: Math.max(0.35, 1 - this.inset / (h || 1)),
+      across: Math.max(0.3, 1 - this.side / (w || 1)),
+    };
+  }
+
+  /**
+   * How far away the camera has to be, looking `way` at the middle of a box, to see all of it. Things
+   * that are smaller than `least` stay small, so that one sees how small they are.
+   */
+  private distanceFor(box: THREE.Box3, way: THREE.Vector3, room = this.room(), least = 26): number {
     const tan = Math.tan((this.camera.fov * Math.PI) / 360);
-    const up = tan * Math.max(0.35, 1 - this.inset / (h || 1));
-    const across = tan * Math.max(0.3, 1 - this.side / (w || 1)) * this.camera.aspect;
-    // Things that are smaller than this stay small, so that one sees how small they are.
-    let distance = 26 / Math.sin(Math.atan(Math.min(up, across)));
+    const up = tan * room.up;
+    const across = tan * room.across * this.camera.aspect;
+    let distance = least / Math.sin(Math.atan(Math.min(up, across)));
     const right = new THREE.Vector3().crossVectors(this.camera.up, way).normalize();
     const top = new THREE.Vector3().crossVectors(way, right);
     const half = box.getSize(new THREE.Vector3()).multiplyScalar(0.5);
@@ -1019,7 +1051,7 @@ export class Viewer {
     if (s.tool === 'face' && press.hit) {
       const hit = this.hit(e);
       if (!hit) return;
-      act(layFlat({ objects: [hit.item], direction: hit.normal.toArray() as Vec3 }));
+      act(layFlat({ objects: [hit.item], face_down: hit.normal.toArray() as Vec3 }));
       set({ tool: null });
       return;
     }
@@ -1358,14 +1390,77 @@ export class Viewer {
     else act(placeObject({ id, rotation: turn }));
   }
 
-  /** The view as a picture. */
-  async snapshot(width = 1024): Promise<Blob> {
-    this.renderer.render(this.scene, this.camera);
-    const { width: w, height: h } = this.canvas;
+  /**
+   * A picture for someone who isn't in front of the screen: of a place, or of all that is on the plate.
+   * It is over before the browser shows the next frame, so the user doesn't notice. Nothing moves in a
+   * tab in the background, so what is on its way counts as there.
+   */
+  async picture(from: View | 'user', place?: { center: Vec3; size: number }): Promise<Blob> {
+    const { camera, controls, flight } = this;
+    const before = {
+      position: camera.position.clone(),
+      turn: camera.quaternion.clone(),
+      target: controls.target.clone(),
+      near: camera.near,
+      far: camera.far,
+    };
     const out = document.createElement('canvas');
-    out.width = width;
-    out.height = Math.round((h / w) * width);
-    out.getContext('2d')!.drawImage(this.canvas, 0, 0, out.width, out.height);
+    [out.width, out.height] = PICTURE;
+    const page = out.getContext('2d')!;
+    this.growth = null;
+    this.through = from !== 'user';
+    this.syncModels(app());
+    try {
+      if (flight) this.fly(Number.POSITIVE_INFINITY);
+      this.renderer.setPixelRatio(1);
+      this.renderer.setSize(out.width, out.height, false);
+      camera.aspect = out.width / out.height;
+      camera.clearViewOffset();
+      const straight = from !== 'user' && from !== 'iso';
+      if (straight) camera.fov = STRAIGHT;
+      if (from !== 'user') {
+        const box = place
+          ? new THREE.Box3().setFromCenterAndSize(
+              new THREE.Vector3(...place.center),
+              new THREE.Vector3().setScalar(place.size),
+            )
+          : this.around(itemsOn(app().project, app().plate));
+        const way = new THREE.Vector3(...DIRECTIONS[from]);
+        if (straight && from !== 'top') way.setZ(0);
+        way.normalize();
+        const least = place ? place.size / 2 : 26;
+        const distance = this.distanceFor(box, way, { up: 1, across: 1 }, least);
+        box.getCenter(controls.target);
+        camera.position.copy(controls.target).addScaledVector(way, distance);
+        camera.lookAt(controls.target);
+        if (straight) [camera.near, camera.far] = [Math.max(1, distance - 1000), distance + 1000];
+      }
+      camera.updateProjectionMatrix();
+      this.draw();
+      const { color, backgroundColor } = getComputedStyle(document.body);
+      page.fillStyle = backgroundColor;
+      page.fillRect(0, 0, out.width, out.height);
+      page.drawImage(this.canvas, 0, 0);
+      if (straight) {
+        const seen =
+          2 * camera.position.distanceTo(controls.target) * Math.tan((STRAIGHT * Math.PI) / 360);
+        drawRulers(page, from, controls.target.toArray(), out.height / seen, {
+          color,
+          backgroundColor,
+        });
+      }
+    } finally {
+      camera.fov = WIDE;
+      [camera.near, camera.far] = [before.near, before.far];
+      camera.position.copy(before.position);
+      camera.quaternion.copy(before.turn);
+      controls.target.copy(before.target);
+      this.flight = flight;
+      this.through = false;
+      this.syncModels(app());
+      this.resize();
+      this.draw();
+    }
     return new Promise((ok, no) =>
       out.toBlob((b) => (b ? ok(b) : no(new Error('No picture.'))), 'image/jpeg', 0.85),
     );

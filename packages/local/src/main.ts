@@ -1,18 +1,19 @@
 /** `npm start`: the app on this computer, with a way to Bambu Studio and to the printers. */
-import { spawn, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { fetchReport, startPrint } from './mqtt.ts';
+import { Agents } from './agents.ts';
+import { openHome } from './home.ts';
+import { askForPort, isOurs, listen } from './hub.ts';
 import { printersFile, readPrinters } from './printers.ts';
-import { saveOnCard } from './sdcard.ts';
 import { createApp } from './server.ts';
-import { statusOf } from './status.ts';
-import { findStudio } from './studio.ts';
+import { PORT } from './site.ts';
+import { doorsOf, openInBrowser, thisWorld } from './world.ts';
 
 const { values } = parseArgs({
   options: {
-    port: { type: 'string', default: '5296' },
+    port: { type: 'string', default: String(PORT) },
     'no-open': { type: 'boolean', default: false },
     'no-build': { type: 'boolean', default: false },
     help: { type: 'boolean', default: false },
@@ -22,7 +23,7 @@ if (values.help) {
   console.log(`Alpaca Slicer on this computer
 
   npm start                  builds the app and opens it in the browser
-  npm start -- --port 5296   uses another port
+  npm start -- --port 5300   uses another port, where agents don’t find it
   npm start -- --no-open     doesn’t open the browser
   npm start -- --no-build    serves the app as it was built the last time
 
@@ -50,43 +51,33 @@ if (!values['no-build'] || !existsSync(join(dist, 'index.html'))) {
 
 const port = Number(values.port);
 const address = `http://localhost:${port}/`;
+const open = () => values['no-open'] || openInBrowser(address);
 
-function open() {
-  if (values['no-open']) return;
-  const [program, ...args] =
-    process.platform === 'darwin'
-      ? ['open', address]
-      : process.platform === 'win32'
-        ? ['cmd', '/c', 'start', address]
-        : ['xdg-open', address];
-  spawn(program, args, { stdio: 'ignore', detached: true })
-    .on('error', () => {})
-    .unref();
+const home = openHome();
+const world = thisWorld(dist);
+const agents = new Agents({ show: () => openInBrowser(address) });
+const app = createApp(
+  world,
+  doorsOf(home, agents, () => false),
+);
+
+/** The program that brings agents may have the port. It serves the website's version, so it leaves. */
+async function takePort(): Promise<boolean> {
+  if (await listen(app, port)) return true;
+  if (!(await isOurs(port, home.key))) {
+    console.error(`Another program uses port ${port}. Try npm start -- --port ${port + 1}.`);
+    process.exit(1);
+  }
+  if (!(await askForPort(port, home.key))) return false;
+  const until = Date.now() + 3000;
+  while (Date.now() < until) {
+    if (await listen(app, port)) return true;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  return false;
 }
 
-const studio = findStudio();
-const app = createApp({
-  dist,
-  studio,
-  printers: readPrinters,
-  status: async (p) => statusOf(await fetchReport(p)),
-  save: saveOnCard,
-  start: startPrint,
-});
-app.on('error', async (e: NodeJS.ErrnoException) => {
-  if (e.code !== 'EADDRINUSE') throw e;
-  const there = await fetch(address).then(
-    (r) => r.text(),
-    () => '',
-  );
-  if (there.includes('alpaca-local')) {
-    console.log(`Alpaca Slicer already runs at ${address}`);
-    return open();
-  }
-  console.error(`Another program uses port ${port}. Try npm start -- --port ${port + 1}.`);
-  process.exitCode = 1;
-});
-app.listen(port, '127.0.0.1', () => {
+if (await takePort()) {
   let printers: string;
   try {
     printers = readPrinters()
@@ -96,8 +87,8 @@ app.listen(port, '127.0.0.1', () => {
     printers = (e as Error).message;
   }
   console.log(`Alpaca Slicer runs at ${address}
-  Bambu Studio: ${studio ? 'found' : 'not found'}
+  Bambu Studio: ${world.studio ? 'found' : 'not found'}
   Printers: ${printers || `none in ${printersFile()}`}
 Stop it with Ctrl+C.`);
-  open();
-});
+} else console.log(`Alpaca Slicer already runs at ${address}`);
+open();

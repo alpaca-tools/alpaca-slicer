@@ -2,7 +2,8 @@
  * Offers the commands to agents in the browser through WebMCP.
  * https://webmachinelearning.github.io/webmcp/
  */
-import { type Command, commands, execute, findCommand, jsonSchema } from '../commands/registry.ts';
+import { type Command, execute } from '../commands/registry.ts';
+import { agentCommand, agentCommands, describe } from './describe.ts';
 
 interface ModelContext {
   registerTool(tool: unknown): Promise<void>;
@@ -11,13 +12,9 @@ interface ModelContext {
 
 const PREFIX = 'slicer_';
 
-const agentCommands = (): Command[] => commands().filter((c) => c.agent !== false);
-
-const describe = (def: Command) => ({
+const asTool = (def: Command) => ({
+  ...describe(def),
   name: PREFIX + def.name,
-  title: def.title,
-  description: def.description,
-  inputSchema: jsonSchema(def),
   annotations: {
     readOnlyHint: def.effect === 'none',
     untrustedContentHint: !!def.untrusted,
@@ -42,11 +39,11 @@ function offerInConsole() {
   (window as any).alpaca = {
     commands: () => agentCommands().map(({ name, description }) => ({ name, description })),
     describe: (name: string) => {
-      const def = findCommand(name.replace(PREFIX, ''));
-      return def && describe(def);
+      const def = agentCommand(name.replace(PREFIX, ''));
+      return def && asTool(def);
     },
     run: async (name: string, input: unknown = {}) => {
-      const def = findCommand(name.replace(PREFIX, ''));
+      const def = agentCommand(name.replace(PREFIX, ''));
       if (!def) throw new Error(`There is no command ${name}. alpaca.commands() lists them.`);
       return execute(def, input, { byAgent: true });
     },
@@ -63,7 +60,7 @@ export function startAgent(ready: Promise<void>) {
     await Promise.all(
       agentCommands().map((def) =>
         context.registerTool({
-          ...describe(def),
+          ...asTool(def),
           execute: (input: unknown, options?: { signal?: AbortSignal }) =>
             runForAgent(def, input, options?.signal),
         }),

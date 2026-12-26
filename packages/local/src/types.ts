@@ -48,3 +48,30 @@ export interface Start {
   levelling: boolean;
   timelapse: boolean;
 }
+
+/** A command for the page to run, for an agent. */
+export interface Call {
+  id: string;
+  name: string;
+  input: Record<string, unknown>;
+  /** The agent knows that it reaches out of the slicer: into a folder, or to a printer. */
+  outside?: boolean;
+}
+
+/** What a page gets told, line by line. */
+export interface Order {
+  call?: Call;
+  /** Nobody waits for this call any more. */
+  stop?: string;
+  /** The agents that are there, as people know them, like “Claude”. */
+  who?: string[];
+  /** This is the page they work in. */
+  here?: boolean;
+  /** There are other pages enough. This one should come back when its user looks at it. */
+  enough?: boolean;
+  /** Of the program, first of all, so that a later page can tell what it is dealing with. */
+  version?: string;
+}
+
+/** How a call goes, and in the end how it went. */
+export type Answer = { percent: number } | { result: unknown } | { error: string };

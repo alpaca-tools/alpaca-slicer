@@ -67,13 +67,37 @@ works offline.
 - Saves `.gcode.3mf` for the printer, plain G-code, or the project as 3MF.
 - [On your own computer](#with-your-printers) it also hands the plate to Bambu Studio or to your printer, and
   knows which filaments are loaded.
+- Lets [Claude and other agents](#for-agents) do all of this while you watch.
 
 ## For agents
 
-Everything you can click is also a command, and agents get the same ones. In a browser with
-[WebMCP](https://github.com/webmachinelearning/webmcp) they appear as tools, for example `slicer_open_model`,
-`slicer_change_settings` and `slicer_slice`. Chrome has it behind a switch for now:
-`chrome://flags/#enable-webmcp-testing`. Agents that drive a page directly find the commands in the console:
+**Add MCP** at the top right brings Claude and other agents into the slicer. For the Claude app it is an extension
+that you download and open, for VS Code and Grok Build (was Cursor) a click, and for Claude Code a line in the
+terminal:
+
+```sh
+claude mcp add -s user alpaca-slicer -- npx -y https://slicer.alpacatools.org/alpaca-slicer.tgz
+```
+
+Any other program that speaks MCP takes the part after `--`. Then ask, for example: _Open the newest model in my
+downloads, make its hook stronger and slice it._ The agent works in the tab that you have connected, or opens the
+slicer for you. You see every step and can undo it.
+
+- `open_model` opens a file from your computer or the web.
+- `run_commands` does everything you can click, several steps at once. `describe_commands` explains the steps.
+- `get_project` and `take_picture` look at what is there: sizes, settings, times and grams, and the models or the
+  layers from any side, with rulers to measure by.
+- `save_file` saves the plate or the project, and never replaces a file. `open_in_bambu_studio` opens the plate there.
+- `list_printers`, `save_to_printer` and `start_print` come along when [your printers](#with-your-printers) are set
+  up. A print only starts when you click for it.
+
+What this adds is a small program on your computer. It hands your agent's wishes to the page in your browser, where
+all the work happens, and no other website can use it. Your files stay on your computer. What the agent looks at,
+like names, sizes and pictures of your models, goes to whoever runs that agent.
+
+Agents that live in the browser don't need it. With [WebMCP](https://github.com/webmachinelearning/webmcp) they find
+the same commands as tools, for example `slicer_open_model`, `slicer_change_settings` and `slicer_slice`. Chrome has
+it behind a switch for now: `chrome://flags/#enable-webmcp-testing`. And in the console there is:
 
 ```js
 alpaca.commands();
@@ -84,9 +108,6 @@ await alpaca.run('set_filament', { number: 2, color: '#d22630' });
 await alpaca.run('paint_object', { filament: 2, facing: 'up' });
 await alpaca.run('slice');
 ```
-
-With your printers connected, agents can look at them, open a plate in Bambu Studio and save it on an SD card.
-A print only starts when you click for it.
 
 ## With your printers
 

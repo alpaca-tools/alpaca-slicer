@@ -8,6 +8,7 @@ import { About } from './About.tsx';
 import { isMac, Keys, useKey } from './bits.tsx';
 import { cutKey } from './CutBar.tsx';
 import { LayerSlider, ViewSwitch } from './Layers.tsx';
+import { AddMcp } from './Mcp.tsx';
 import { ObjectTools } from './ObjectTools.tsx';
 import { paintKey } from './PaintBar.tsx';
 import { Palette } from './Palette.tsx';
@@ -300,6 +301,7 @@ export function App() {
                   Open
                 </button>
               )}
+              <AddMcp />
               <button type="button" className="plain search" onClick={() => set({ palette: true })}>
                 Search <Keys keys="mod+k" />
               </button>

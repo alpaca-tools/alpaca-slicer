@@ -13,7 +13,7 @@
     "engine": "node scripts/fetch-engine.ts",
     "start": "node packages/local/src/main.ts",
     "dev": "npm run dev -w @alpaca/web",
-    "build": "npm run build -w @alpaca/web",
+    "build": "npm run build -w @alpaca/web && node scripts/pack-mcp.ts",
     "preview": "npm run preview -w @alpaca/web",
     "typecheck": "tsc --noEmit",
     "lint": "biome check .",
@@ -25,6 +25,7 @@
     "@biomejs/biome": "^2.6.12",
     "@playwright/test": "^1.66.1",
     "@types/node": "^26.6.12",
+    "rolldown": "^1.6.0",
     "typescript": "^7.1.2",
     "vitest": "^5.1.2"
   }

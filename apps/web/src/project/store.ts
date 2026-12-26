@@ -75,6 +75,20 @@ export interface Local extends Setup {
   states: Record<string, Status | string | undefined>;
 }
 
+/** Claude and other agents from outside of the browser, and whether they work in this page. */
+export interface Agents {
+  /** The user wants them here. */
+  wanted: boolean;
+  /** The browser doesn't let this page reach programs on the computer. */
+  refused: boolean;
+  /** Who is there, like “Claude”. */
+  who: string[];
+  /** They work in this page, not in another one. */
+  here: boolean;
+  /** What one of them does right now, like “Slice”. */
+  doing: string | null;
+}
+
 /** A print that waits for a last look and a click. */
 export interface Asking {
   printer: string;
@@ -131,6 +145,7 @@ export interface State {
   /** A file on its way to a printer. */
   sending: { to: string; percent: number } | null;
   asking: Asking | null;
+  agents: Agents;
 }
 
 export const emptyProject = (): Project => ({
@@ -188,6 +203,7 @@ export const useApp = create<State>(() => ({
   local: null,
   sending: null,
   asking: null,
+  agents: { wanted: false, refused: false, who: [], here: false, doing: null },
 }));
 
 export const app = () => useApp.getState();

@@ -5,8 +5,9 @@ import { join, resolve } from 'node:path';
 import { expect, type Page } from '@playwright/test';
 import { strFromU8, unzipSync } from 'fflate';
 import type { Printer } from '../packages/local/src/printers.ts';
-import { createApp } from '../packages/local/src/server.ts';
+import { createApp, type World } from '../packages/local/src/server.ts';
 import type { Spool, Start } from '../packages/local/src/types.ts';
+import { testDoors } from '../packages/local/test/doors.ts';
 import { test as base, cube, open, run, sliced, start } from './helpers.ts';
 
 const printer = (name: string, model: string, more = {}): Printer => ({
@@ -40,7 +41,7 @@ const test = base.extend<{ bench: Bench }>({
   // biome-ignore lint/correctness/noEmptyPattern: Playwright reads the pattern
   bench: async ({}, use) => use({ opened: [], cards: new Map(), jobs: [], slow: false }),
   baseURL: async ({ bench }, use) => {
-    const server = createApp({
+    const world: World = {
       dist: join(import.meta.dirname, '../apps/web/dist'),
       studio: {
         open: async (file) => {
@@ -72,7 +73,8 @@ const test = base.extend<{ bench: Bench }>({
       start: async (p, job) => {
         bench.jobs.push({ on: p.name, ...job });
       },
-    });
+    };
+    const server = createApp(world, testDoors());
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     await use(`http://localhost:${(server.address() as AddressInfo).port}/`);
     server.closeAllConnections();
