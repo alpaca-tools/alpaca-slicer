@@ -1,5 +1,5 @@
 /** “Add MCP”: how Claude and other agents get into the slicer, and who of them is there. */
-import { SITE } from '@alpaca/local/site';
+import { RENEW, SITE, VERSION } from '@alpaca/local/site';
 import { type ReactNode, useState } from 'react';
 import { z } from 'zod';
 import { connectAgents, disconnectAgents, workHere } from '../agent/bridge.ts';
@@ -222,8 +222,27 @@ function Programs({ another }: { another?: boolean }) {
   );
 }
 
+/** The program on the computer stays as it was added, until its user does this. */
+function Renew({ version }: { version: string }) {
+  return (
+    <div className="renew" role="status">
+      <p>
+        The program on your computer is version {version}. Version {VERSION} is out, with fixes that
+        may matter for security.
+      </p>
+      <p className="hint">
+        In the Claude app: <a href={`${SITE}/${NAME}.mcpb`}>download the extension</a> again and
+        install it. Everywhere else, run this in a terminal:
+      </p>
+      <code>{RENEW}</code>
+      <Copy text={RENEW} />
+      <p className="hint">Then restart the program that your agent runs in.</p>
+    </div>
+  );
+}
+
 function Connected() {
-  const { who, here } = useApp((s) => s.agents);
+  const { who, here, behind } = useApp((s) => s.agents);
   const many = who.length > 1;
   return (
     <>
@@ -234,6 +253,7 @@ function Connected() {
         {many ? 'They work' : 'It works'} in{' '}
         {here ? 'this tab. You see every step and can undo it.' : 'another tab.'}
       </p>
+      {behind && <Renew version={behind} />}
       {!here && (
         <button type="button" className="soft" onClick={() => act(workHere())}>
           Work in this tab

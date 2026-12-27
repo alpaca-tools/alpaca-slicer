@@ -3,7 +3,7 @@
  * speaks MCP with them. This page keeps a request open to it, through which it hears what they want.
  * The website only does that once its user has connected it, and the browser asks them, too.
  */
-import { PORT } from '@alpaca/local/site';
+import { isBehind, PORT, RENEW, SITE, VERSION } from '@alpaca/local/site';
 import type { Answer, Call, Order } from '@alpaca/local/types';
 import { execute } from '../commands/registry.ts';
 import { isHeadless, isLocal, linesOf, proof } from '../local/client.ts';
@@ -47,6 +47,16 @@ const extra = new Map(
   [describeCommands, takePicture, viewPlate, plateState].map((c) => [c.name, c]),
 );
 
+/** With these, agents look at the project first. */
+const FIRST = new Set(['get_project', 'open_model']);
+
+/**
+ * The page is always the newest, but the program stays as it was added. An old one can't know that, so
+ * the page has the agent tell its user.
+ */
+const news = (version: string) =>
+  `The Alpaca Slicer program on this computer is version ${version}, and ${VERSION} is out, with fixes that may matter for security. It doesn’t update by itself. Tell the user once, and how: in the Claude app, download ${SITE}/alpaca-slicer.mcpb again and install it. In all other programs, run \`${RENEW}\` in a terminal. Then restart the program that you run in. It isn’t needed for what you do right now.`;
+
 const running = new Map<string, AbortController>();
 
 async function take({ id, name, input, outside }: Call) {
@@ -88,7 +98,10 @@ async function take({ id, name, input, outside }: Call) {
         return (await response.json()).path;
       },
     });
-    await say({ result: result ?? { ok: true } });
+    const { behind } = app().agents;
+    const done = result ?? { ok: true };
+    const old = behind && FIRST.has(name);
+    await say({ result: old ? { ...done, update: news(behind) } : done });
   } catch (e) {
     await say({ error: e instanceof Error ? e.message : String(e) });
   } finally {
@@ -106,6 +119,7 @@ let line: AbortController | null = null;
 let enough = false;
 
 function obey(order: Order) {
+  if (order.version) change({ behind: isBehind(order.version) ? order.version : null });
   if (order.who) change({ who: order.who, here: !!order.here });
   if (order.stop) running.get(order.stop)?.abort();
   if (order.call) take(order.call);
@@ -146,7 +160,7 @@ async function listen(): Promise<boolean> {
   } finally {
     line = null;
     for (const abort of running.values()) abort.abort();
-    change({ who: [], here: false, refused: !came && !isLocal && (await refused()) });
+    change({ who: [], here: false, behind: null, refused: !came && !isLocal && (await refused()) });
   }
   return came;
 }

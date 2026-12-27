@@ -1246,6 +1246,15 @@ dd {
   font-variation-settings: "CASL" 1;
 }
 
+.renew {
+  margin: 14px 0;
+}
+
+.renew a {
+  color: inherit;
+  text-underline-offset: 3px;
+}
+
 .steps {
   display: grid;
   gap: 18px;
@@ -1296,7 +1305,7 @@ dd {
   background: color-mix(in srgb, var(--thread) 42%, var(--sheet));
 }
 
-.steps code {
+:is(.steps, .renew) code {
   display: block;
   margin-bottom: 8px;
   padding: 9px 12px;

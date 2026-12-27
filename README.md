@@ -51,6 +51,20 @@ browser, with all of its settings.
 
 All but the Claude app need [Node.js](https://nodejs.org) 20 or newer.
 
+### Get a new version
+
+The slicer itself is always the newest. The small program that brings your agent to it stays as you have added it,
+and its fixes only arrive when you renew it. Your agent tells you when there is a new version, and **Add MCP** in the
+slicer does, too.
+
+- **Claude app:** [download the extension](https://slicer.alpacatools.org/alpaca-slicer.mcpb) again and install it.
+- **All others:** run this, then restart the program that your agent runs in. Otherwise `npx` goes on with the copy
+  that it has loaded first.
+
+  ```sh
+  npx -y npm@11 cache npx rm bc4422875b6e18b7
+  ```
+
 ### With a window, or without
 
 As it comes, the agent works in the slicer in your browser: in the tab that you have connected, or in one that it

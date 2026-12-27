@@ -87,6 +87,8 @@ export interface Agents {
   here: boolean;
   /** What one of them does right now, like “Slice”. */
   doing: string | null;
+  /** The version of the program that brings them here, when there is a newer one. */
+  behind: string | null;
 }
 
 /** A print that waits for a last look and a click. */
@@ -203,7 +205,7 @@ export const useApp = create<State>(() => ({
   local: null,
   sending: null,
   asking: null,
-  agents: { wanted: false, refused: false, who: [], here: false, doing: null },
+  agents: { wanted: false, refused: false, who: [], here: false, doing: null, behind: null },
 }));
 
 export const app = () => useApp.getState();

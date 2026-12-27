@@ -1,4 +1,5 @@
 /** The page's end of the line to the program that speaks with agents. The program is played here. */
+import { RENEW, VERSION } from '@alpaca/local/site';
 import type { Call, Order } from '@alpaca/local/types';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
@@ -36,6 +37,15 @@ command({
   input: note,
   effect: 'consequential',
   run: ({ text }) => void calls.push(text),
+});
+
+command({
+  name: 'get_project',
+  title: 'Look at the project',
+  description: 'Says what is there.',
+  input: z.object({}),
+  effect: 'none',
+  run: () => ({ name: 'a project' }),
 });
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
@@ -88,6 +98,25 @@ describe('the line to the program', () => {
     expect(calls).toEqual(['one by an agent']);
     await call('two', { input: { txet: 'two' } });
     expect(said.two[1].error).toContain('txet');
+  });
+
+  it('tells an agent when the program that brought it is an old one', async () => {
+    connectAgents();
+    await tell({ version: '1.0.0' });
+    expect(app().agents.behind).toBe('1.0.0');
+    await call('look', { name: 'get_project', input: {} });
+    const { result } = said.look[1];
+    expect(result.name).toBe('a project');
+    expect(result.update).toContain('is version 1.0.0');
+    expect(result.update).toContain(RENEW);
+    // Not with every step.
+    await call('one');
+    expect(said.one[1]).toEqual({ result: { noted: 'one' } });
+    // It may be another program after a while.
+    await tell({ version: VERSION });
+    expect(app().agents.behind).toBeNull();
+    await call('again', { name: 'get_project', input: {} });
+    expect(said.again[1]).toEqual({ result: { name: 'a project' } });
   });
 
   it('doesn’t do what nobody waits for any more, because the tab was asleep', async () => {

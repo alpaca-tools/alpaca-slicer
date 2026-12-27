@@ -1,5 +1,5 @@
 /** “Add MCP”, with the program as people get it: packed, and started by an agent. */
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer as createSite } from 'node:http';
 import { type AddressInfo, createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -8,10 +8,10 @@ import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { expect, type Page } from '@playwright/test';
 import { strFromU8, unzipSync } from 'fflate';
-import { PORT } from '../packages/local/src/site.ts';
+import { PORT, RENEW, VERSION } from '../packages/local/src/site.ts';
 import { test as base, cube, open, sliced, start } from './helpers.ts';
 
-const PACKED = join(import.meta.dirname, '../node_modules/.cache/alpaca-mcp/server/index.js');
+const PACKED = join(import.meta.dirname, '../node_modules/.cache/alpaca-mcp');
 
 interface Agent {
   use(tool: string, input?: Record<string, unknown>): Promise<any>;
@@ -23,8 +23,8 @@ interface Desk {
   /** A folder of the user, with a model in it. */
   folder: string;
   port: number;
-  /** `site` is the website that its program knows. */
-  agent(name: string, site?: string): Promise<Agent>;
+  /** `site` is the website that its program knows, `program` the folder where that one is. */
+  agent(name: string, site?: string, program?: string): Promise<Agent>;
 }
 
 const test = base.extend<{ desk: Desk }>({
@@ -41,12 +41,16 @@ const test = base.extend<{ desk: Desk }>({
       route.continue({ url: route.request().url().replace(`:${PORT}`, `:${port}`) }),
     );
     const agents: Agent[] = [];
-    const agent: Desk['agent'] = async (name, site = new URL(baseURL!).origin) => {
+    const agent: Desk['agent'] = async (
+      name,
+      site = new URL(baseURL!).origin,
+      program = PACKED,
+    ) => {
       const client = new Client({ name, version: '1.0.0' });
       await client.connect(
         new StdioClientTransport({
           command: process.execPath,
-          args: [PACKED],
+          args: [join(program, 'server/index.js')],
           stderr: 'inherit',
           env: {
             ...(process.env as Record<string, string>),
@@ -205,6 +209,28 @@ test('an agent gets a page of its own when none is open', async ({ page, desk })
     timeout: 15_000,
   });
   expect((await code.use('get_project')).plates[0].objects[0].name).toBe('cube');
+});
+
+test('an old program is told that there is a new one', async ({ page, desk }) => {
+  const old = join(desk.folder, 'old');
+  cpSync(PACKED, old, { recursive: true });
+  const file = join(old, 'server/index.js');
+  const code = readFileSync(file, 'utf8');
+  expect(code).toContain(`"${VERSION}"`);
+  writeFileSync(file, code.replaceAll(`"${VERSION}"`, '"1.0.0"'));
+  const claude = await desk.agent('claude-code', undefined, old);
+  const asked = claude.use('get_project');
+  await page.goto(`http://localhost:${desk.port}/`);
+  expect((await asked).update).toContain(`is version 1.0.0, and ${VERSION} is out`);
+  await page.getByRole('button', { name: 'Claude Code' }).click();
+  await expect(page.getByText('The program on your computer is version 1.0.0.')).toBeVisible();
+  await expect(page.getByText(RENEW)).toBeVisible();
+  await claude.leave();
+
+  const now = await desk.agent('claude-ai');
+  await expect(page.getByText('Claude is connected')).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText('The program on your computer')).toHaveCount(0);
+  expect(await now.use('get_project')).not.toHaveProperty('update');
 });
 
 test('no other website gets agents to work in a slicer that it has in a frame', async ({
