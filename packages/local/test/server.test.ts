@@ -241,7 +241,7 @@ describe('what it does', () => {
     const { status } = await post(`/api/studio?name=${encodeURIComponent(name)}`, 'plate');
     expect(status).toBe(200);
     const [[file]] = world.studio.open.mock.calls;
-    expect(file.endsWith(`/1/${name}`)).toBe(true);
+    expect(file.endsWith(join('/1', name))).toBe(true);
     expect(readFileSync(file, 'utf8')).toBe('plate');
     await post('/api/studio?name=b.gcode.3mf', 'next');
     // The first may still be being read. Only those of earlier days are gone.

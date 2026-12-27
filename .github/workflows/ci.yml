@@ -35,3 +35,21 @@ jobs:
         with:
           name: test-results
           path: test-results
+
+  # What only Windows can say: whose a connection is. There is another user to try it with.
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: |
+          $password = [guid]::NewGuid().ToString().Substring(0, 9) + 'aA1!'
+          "::add-mask::$password"
+          net user alpaca-other $password /add
+          "OTHER_USER=alpaca-other", "OTHER_PASSWORD=$password" >> $env:GITHUB_ENV
+      - run: npx vitest run packages/local

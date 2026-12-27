@@ -7,6 +7,7 @@ import { readFile } from 'node:fs/promises';
 import type { Socket } from 'node:net';
 import { endianness, release } from 'node:os';
 import { Refusal } from './refusal.ts';
+import { onWindows, prepare } from './windows.ts';
 
 export interface Ends {
   /** The program that asks. */
@@ -61,8 +62,9 @@ const onMac = ({ from, to }: Ends, user: number) =>
     );
   });
 
-/** Null where there is no way to tell: on Windows, also when its browser asks a server in WSL. */
+/** Null where there is no way to tell: when a browser on Windows asks a server in WSL. */
 export function wayToTell(system: string = process.platform, version = release()) {
+  if (system === 'win32') return onWindows;
   if (system === 'darwin') return onMac;
   if (system === 'linux' && !/microsoft/i.test(version)) return onLinux;
   return null;
@@ -71,10 +73,11 @@ export function wayToTell(system: string = process.platform, version = release()
 /** Whether the program at the other end is this user's. True where nobody can tell. */
 export async function isOwn(
   { remoteAddress, remotePort, localAddress, localPort }: Socket,
-  user = process.getuid?.(),
+  // Windows has no such numbers. There it is always about the user who runs this.
+  user = process.getuid?.() ?? -1,
 ): Promise<boolean> {
   const tell = wayToTell();
-  if (!tell || user === undefined) return true;
+  if (!tell) return true;
   // It has gone.
   if (!remoteAddress || !remotePort || !localAddress || !localPort) return false;
   const ends = {
@@ -84,4 +87,9 @@ export async function isOwn(
   return tell(ends, user).catch((e: Error) => {
     throw new Refusal(500, `This server can’t find out who is asking: ${e.message}`);
   });
+}
+
+/** Where finding out needs something that takes a while to start, it starts now. */
+export function getReady() {
+  if (process.platform === 'win32') prepare();
 }
