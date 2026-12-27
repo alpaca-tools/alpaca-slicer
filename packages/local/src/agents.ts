@@ -92,6 +92,7 @@ const WORDS = {
 };
 
 interface Job extends Watch {
+  name: string;
   page: Page;
   folder: unknown;
   awake(): void;
@@ -266,6 +267,7 @@ export class Agents implements Way {
         const asleep = setTimeout(stop(this.words.asleep), ASLEEP_MS);
         signal?.addEventListener('abort', cancelled, { once: true });
         this.jobs.set(id, {
+          name,
           page,
           folder,
           progress,
@@ -285,6 +287,11 @@ export class Agents implements Way {
       this.models.delete(id);
       this.lastCall = Date.now();
     }
+  }
+
+  /** Whether a page is busy with this for an agent. */
+  isRunning(name: string): boolean {
+    return [...this.jobs.values()].some((job) => job.name === name);
   }
 
   private job(id: string): Job {

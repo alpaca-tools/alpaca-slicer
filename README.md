@@ -187,7 +187,8 @@ settings, and its serial number in the device settings.
   `"developer_mode": true`. The app shows which spool prints what and waits for your click, every time.
 
 Addresses and access codes stay in that file and never reach the page. The server answers to this computer
-only, and to no other website. It also checks that a printer is the one with that serial number before it sends
+only, and to no other website. On macOS and Linux it also turns away other users of the same computer. On Windows
+and in WSL it can't tell them apart, so don't run it there while others use the computer. It also checks that a printer is the one with that serial number before it sends
 the code.
 
 ## How fast it is
