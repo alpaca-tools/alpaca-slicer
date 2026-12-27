@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { z } from 'zod';
-import { openBytes, openExample, removePlate, showPlate, undo } from '../commands/objects.ts';
+import { openBytes, openExample, undo } from '../commands/objects.ts';
 import { act, command, commands, execute } from '../commands/registry.ts';
 import { app, itemsOn, notify, set, useApp } from '../project/store.ts';
 import { mountViewer, unmountViewer, viewer, viewerProblem } from '../viewer/viewer.ts';
@@ -12,6 +12,7 @@ import { AddMcp } from './Mcp.tsx';
 import { ObjectTools } from './ObjectTools.tsx';
 import { paintKey } from './PaintBar.tsx';
 import { Palette } from './Palette.tsx';
+import { Plates } from './Plates.tsx';
 import { PrintDialog } from './Printers.tsx';
 import { Actions, Result } from './Result.tsx';
 import { Sentence } from './Sentence.tsx';
@@ -35,7 +36,7 @@ const pickFile = command({
   input: z.object({}),
   effect: 'modifies',
   agent: false,
-  menu: { label: 'Open file', keys: 'mod+o' },
+  menu: { label: 'Open or add a file', keys: 'mod+o' },
   run() {
     const input = document.createElement('input');
     input.type = 'file';
@@ -147,29 +148,6 @@ function Notice() {
   );
 }
 
-function Plates() {
-  const plates = useApp((s) => s.project.plates);
-  const plate = useApp((s) => s.plate);
-  if (plates.length < 2) return null;
-  return (
-    <div className="plates" role="tablist" aria-label="Plates">
-      {plates.map((p, i) => (
-        <button
-          key={p.id}
-          type="button"
-          role="tab"
-          aria-selected={p.id === plate}
-          title={p.name || `Plate ${i + 1}`}
-          onClick={() => act(showPlate({ number: i + 1 }))}
-          onAuxClick={() => act(removePlate({ number: i + 1 }))}
-        >
-          {i + 1}
-        </button>
-      ))}
-    </div>
-  );
-}
-
 function Start() {
   return (
     <div className="start">
@@ -228,7 +206,11 @@ export function App() {
     if (!ready || !canvas.current) return;
     const v = mountViewer(canvas.current);
     if (!v) return notify(viewerProblem()!, { error: true });
-    const watch = new ResizeObserver(() => v.setInset(bottom.current?.offsetHeight ?? 0));
+    const watch = new ResizeObserver(() => {
+      const height = bottom.current?.offsetHeight ?? 0;
+      v.setInset(height);
+      document.documentElement.style.setProperty('--words', `${height}px`);
+    });
     viewer()?.setInk(getComputedStyle(document.body).color);
     if (bottom.current) watch.observe(bottom.current);
     return () => {
@@ -295,11 +277,10 @@ export function App() {
             </button>
             <ObjectTools />
             <div className="right">
-              <Plates />
               <ViewSwitch />
               {!nothing && (
                 <button type="button" className="plain" onClick={() => act(pickFile({}))}>
-                  Open
+                  Add file
                 </button>
               )}
               <AddMcp />
@@ -312,6 +293,7 @@ export function App() {
           <LayerSlider />
           <Settings />
           <div className="bottom" ref={bottom}>
+            <Plates />
             <div className="words">
               {here ? (
                 <>

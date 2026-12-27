@@ -13,9 +13,10 @@ import {
 } from '../src/commands/parts.ts';
 import { changeSettings, findSettings, resetSettings } from '../src/commands/settings.ts';
 import { describeItem } from '../src/commands/shared.ts';
-import { strengthen } from '../src/commands/strengthen.ts';
+import { moveSpot, strengthen, strengthenAt } from '../src/commands/strengthen.ts';
 import type { Schema } from '../src/engine/types.ts';
 import { frameOf } from '../src/project/frame.ts';
+import { holeAt } from '../src/project/holes.ts';
 import {
   addMesh,
   areaOnBed,
@@ -27,10 +28,11 @@ import {
   partOnPlate,
 } from '../src/project/meshes.ts';
 import { SHAPES, shapeMesh, shapeOf } from '../src/project/shapes.ts';
-import { halfway, isFull, isSpot, middleBelow, spotAt } from '../src/project/spots.ts';
+import { halfway, isFull, isSpot, middleBelow, placeOn, spotAt } from '../src/project/spots.ts';
 import { app, emptyProject, set, step } from '../src/project/store.ts';
 import type { Item, Part } from '../src/project/types.ts';
 import { Catalog } from '../src/settings/catalog.ts';
+import { bored, itemOf, round, square } from './bodies.ts';
 
 const pub = join(import.meta.dirname, '../public');
 const read = (path: string) => JSON.parse(readFileSync(join(pub, path), 'utf8'));
@@ -503,6 +505,28 @@ describe.skipIf(!existsSync(join(pub, 'engine/schema.json')))('parts', () => {
       await expect(strengthen({ existing_spot: 'body1' })).rejects.toThrow('no strong spot');
     });
 
+    it('go around a hole that someone points into', async () => {
+      const plate = bored(square(40), 8, [
+        [8, round(10)],
+        [0, round(10)],
+      ]);
+      start(itemOf(plate, { position: [100, 100, 0] }));
+      const down = (x: number, y: number) =>
+        holeAt(now(), { from: [x, y, 99], way: [0, 0, -1], far: Infinity }, 40)!;
+      const spot = () => describeItem(now()).parts![1];
+      strengthenAt(now(), down(102, 99));
+      await expect.poll(spot).toMatchObject({ size_mm: [20, 20, 20], center_mm: [100, 100, 4] });
+      expect(spot().settings).toEqual({ sparse_infill_density: '100%' });
+
+      // Dragged there it keeps its size.
+      await strengthen({ existing_spot: spot().id, center_mm: [115, 100, 4], size_mm: 16 });
+      moveSpot(now(), last(), down(98, 101), 'drag');
+      await expect.poll(spot).toMatchObject({ size_mm: [16, 16, 16], center_mm: [100, 100, 4] });
+      await expect(strengthen({ existing_spot: spot().id, size_mm: 9 })).rejects.toThrow(
+        'Nothing of “body” is in there: it is 5 mm away from [100, 100, 4].',
+      );
+    });
+
     it('are no other areas', async () => {
       const like = async (settings: Record<string, number>) => {
         await addPart({ type: 'modifier', settings });
@@ -515,11 +539,10 @@ describe.skipIf(!existsSync(join(pub, 'engine/schema.json')))('parts', () => {
     });
 
     it('lie a little below the surface, but in the middle of what is thin', () => {
-      const side = (size: number) => middleBelow(now(), [115, 100, 6], [1, 0, 0], size);
-      near(side(8), [113, 100, 6]);
-      near(middleBelow(now(), [100, 100, 12], [0, 0, 1], 40), [100, 100, 6]);
+      near(middleBelow(placeOn(now(), [115, 100, 6], [1, 0, 0]), 8), [113, 100, 6]);
+      near(middleBelow(placeOn(now(), [100, 100, 12], [0, 0, 1]), 40), [100, 100, 6]);
       start(item('body', { scale: [0.1, 1, 1] }));
-      near(middleBelow(now(), [101.5, 100, 6], [1, 0, 0], 12), [100, 100, 6]);
+      near(middleBelow(placeOn(now(), [101.5, 100, 6], [1, 0, 0]), 12), [100, 100, 6]);
     });
 
     it('are found where they show', async () => {

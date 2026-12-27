@@ -47,6 +47,28 @@ export const cube = () => ({
   buffer: stl(box(0, 0, 0, 20, 20, 20)),
 });
 
+/** A square plate with a bore of 10 mm in its middle. */
+export const plate = () => {
+  const ring = (z: number, far: (angle: number) => number) =>
+    Array.from({ length: 48 }, (_, i): [number, number, number] => {
+      const angle = (i / 48) * 2 * Math.PI;
+      return [Math.cos(angle) * far(angle), Math.sin(angle) * far(angle), z];
+    });
+  const edge = (a: number) => 20 / Math.max(Math.abs(Math.cos(a)), Math.abs(Math.sin(a)));
+  const rings = [ring(0, edge), ring(8, edge), ring(8, () => 5), ring(0, () => 5)];
+  const triangles = rings.flatMap((from, k) => {
+    const to = rings[(k + 1) % rings.length];
+    return from.flatMap((p, i): Triangle[] => {
+      const next = (i + 1) % from.length;
+      return [
+        [p, from[next], to[next]],
+        [p, to[next], to[i]],
+      ];
+    });
+  });
+  return { name: 'plate.stl', mimeType: 'model/stl', buffer: stl(triangles) };
+};
+
 /** A cube with a flat pointed roof, so that thin layers are of use. */
 export const house = () => ({
   name: 'house.stl',
@@ -74,9 +96,9 @@ export async function start(page: Page) {
   await page.waitForFunction(() => (window as any).alpaca);
 }
 
-export async function open(page: Page, file: ReturnType<typeof cube>) {
+export async function open(page: Page, file: ReturnType<typeof cube>, button = 'Open file') {
   const chooser = page.waitForEvent('filechooser');
-  await page.getByRole('button', { name: 'Open file' }).click();
+  await page.getByRole('button', { name: button }).click();
   await (await chooser).setFiles(file);
   await page.getByText('Print on').waitFor();
 }

@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Mat4 } from '@alpaca/formats';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { addPlate, moveToPlate, removePlate, showPlate } from '../src/commands/objects.ts';
 import {
   clearPaint,
   paintedAbove,
@@ -21,7 +22,7 @@ import {
 import { wholeLayers } from '../src/engine/layers.ts';
 import type { Schema } from '../src/engine/types.ts';
 import { addMesh } from '../src/project/meshes.ts';
-import { app, emptyProject, set, step } from '../src/project/store.ts';
+import { app, emptyProject, itemsOn, set, step } from '../src/project/store.ts';
 import type { Item, Part } from '../src/project/types.ts';
 import { Catalog } from '../src/settings/catalog.ts';
 import { configOf } from '../src/settings/edit.ts';
@@ -295,6 +296,40 @@ describe.skipIf(!existsSync(join(pub, 'engine/schema.json')))('commands', () => 
       await expect(assignFilament({ filament: 4 })).rejects.toThrow(
         'The last filament is number 3',
       );
+    });
+  });
+
+  describe('plates', () => {
+    const ids = () => app().project.plates.map((p) => p.id);
+    const onThem = () => ids().map((id) => itemsOn(app().project, id).map((i) => i.id));
+
+    it('take objects, and a new one is added for them', async () => {
+      start(item('a'), item('b', { position: [125, 105, 5] }));
+      await moveToPlate({ objects: ['b'], number: 2 });
+      expect(onThem()).toEqual([['a'], ['b']]);
+      expect(app()).toMatchObject({ plate: ids()[1], selection: ['b'] });
+      await moveToPlate({ objects: ['a'], number: 2 });
+      expect(onThem()).toEqual([[], ['a', 'b']]);
+      const [a, b] = app().project.items.map((i) => i.position);
+      expect(Math.hypot(a[0] - b[0], a[1] - b[1])).toBeGreaterThan(10);
+      await expect(moveToPlate({ objects: ['a'], number: 4 })).rejects.toThrow('are 2 plates');
+    });
+
+    it('leave another one in view when they go, the one that takes their place', async () => {
+      for (let n = 0; n < 3; n++) await addPlate({});
+      const [first, second, third, last] = ids();
+      expect(app().plate).toBe(last);
+      await showPlate({ number: 2 });
+      await removePlate({ number: 2 });
+      expect(app().plate).toBe(third);
+      // That one stays in view when others go.
+      await removePlate({ number: 3 });
+      expect([ids(), app().plate]).toEqual([[first, third], third]);
+      await removePlate({ number: 2 });
+      expect(app().plate).toBe(first);
+      await expect(removePlate({ number: 1 })).rejects.toThrow('can’t be removed');
+      for (let n = 0; n < 3; n++) step(true);
+      expect([ids(), onThem()[0]]).toEqual([[first, second, third, last], ['cube']]);
     });
   });
 

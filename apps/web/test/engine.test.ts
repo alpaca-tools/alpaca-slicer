@@ -19,6 +19,7 @@ import { shapeMesh } from '../src/project/shapes.ts';
 import { filled } from '../src/project/spots.ts';
 import { emptyProject } from '../src/project/store.ts';
 import type { Item, Part, Project } from '../src/project/types.ts';
+import { bored, itemOf, round, square } from './bodies.ts';
 
 /** Where a filament is laid down inside of a square on the bed. */
 function space(gcode: string, tool: number, min: number, max: number) {
@@ -41,6 +42,23 @@ function space(gcode: string, tool: number, min: number, max: number) {
       });
   }
   return box;
+}
+
+/** How many mm² the lines cover of a place on the layer at a height. */
+function covered(gcode: Uint8Array, z: number, place: (x: number, y: number) => boolean) {
+  const path = parseGcode(gcode);
+  const layer = path.layerZ.findIndex((top) => top > z);
+  let sum = 0;
+  for (let i = path.layerStart[layer]; i < path.layerStart[layer + 1]; i++) {
+    if (FEATURES[path.feature[i]] === 'Travel') continue;
+    const [x, y, , u, v] = path.positions.subarray(i * 3 - 3, i * 3 + 2);
+    const length = Math.hypot(u - x, v - y);
+    const steps = Math.ceil(length / 0.1);
+    for (let k = 0.5; k < steps; k++)
+      if (place(x + ((u - x) * k) / steps, y + ((v - y) * k) / steps))
+        sum += (length / steps) * path.width[i];
+  }
+  return sum;
 }
 
 describe.skipIf(!hasEngine())('the engine', () => {
@@ -120,7 +138,6 @@ describe.skipIf(!hasEngine())('the engine', () => {
       printable: true,
     };
     // On the right side of the box, and through its wall.
-    const middle = [139, 128, 6];
     box.parts.push({
       ...box.parts[0],
       id: 'c',
@@ -138,29 +155,47 @@ describe.skipIf(!hasEngine())('the engine', () => {
     const { gcode } = await runSlice(engine, jobFor(project, 'p1', schema, catalog));
     const path = parseGcode(gcode!);
     const half = path.layerZ.findIndex((z) => z > 6);
-    const [first, end] = [path.layerStart[half], path.layerStart[half + 1]];
     let pieces = 0;
-    // Lines through a square of 6 mm in the spot, and through one as large on the other side.
-    let [spot, rest] = [0, 0];
-    for (let i = first; i < end; i++) {
-      const kind = FEATURES[path.feature[i]];
-      if (kind === 'Outer wall' && FEATURES[path.feature[i - 1]] !== kind) pieces++;
-      if (kind === 'Travel') continue;
-      const at = (k: number) => [path.positions[k * 3], path.positions[k * 3 + 1]];
-      const [[x, y], [u, v]] = [at(i - 1), at(i)];
-      const length = Math.hypot(u - x, v - y);
-      const steps = Math.ceil(length / 0.1);
-      for (let k = 0.5; k < steps; k++) {
-        const [px, py] = [x + ((u - x) * k) / steps, y + ((v - y) * k) / steps];
-        if (Math.abs(py - middle[1]) > 3) continue;
-        const area = (length / steps) * path.width[i];
-        if (Math.abs(px - middle[0]) < 3) spot += area;
-        if (Math.abs(px - (256 - middle[0])) < 3) rest += area;
-      }
+    for (let i = path.layerStart[half]; i < path.layerStart[half + 1]; i++) {
+      const [before, kind] = [i - 1, i].map((k) => FEATURES[path.feature[k]]);
+      if (kind === 'Outer wall' && before !== kind) pieces++;
     }
     expect(pieces).toBe(1);
-    expect(spot / 36).toBeGreaterThan(0.95);
-    expect(rest / 36).toBeLessThan(0.3);
+    // A square of 6 mm in the spot, and one as large on the other side.
+    const share = (middle: number) =>
+      covered(gcode!, 6, (x, y) => Math.abs(x - middle) < 3 && Math.abs(y - 128) < 3) / 36;
+    expect(share(139)).toBeGreaterThan(0.95);
+    expect(share(256 - 139)).toBeLessThan(0.3);
+  });
+
+  it('fills what is around a bore, and leaves the bore open', async () => {
+    const { schema, catalog } = loadCatalog();
+    const plate = bored(square(40), 8, [
+      [8, round(10)],
+      [0, round(10)],
+    ]);
+    const item = itemOf(plate, { position: [128, 128, 0] });
+    // As a click into the bore makes it, with its middle where there is nothing.
+    item.parts.push({
+      ...item.parts[0],
+      id: 'spot',
+      name: 'Strong spot 1',
+      type: 'modifier',
+      mesh: addMesh(shapeMesh('sphere', [20, 20, 20])),
+      matrix: placedAt(item, [128, 128, 4]),
+      settings: filled(100),
+    });
+    const project = { ...emptyProject(), ...defaultSetup(schema, catalog), items: [item] };
+    const { gcode } = await runSlice(engine, jobFor(project, 'p1', schema, catalog));
+    const ring = (from: number, to: number) =>
+      covered(gcode!, 4, (x, y) => {
+        const far = Math.hypot(x - 128, y - 128);
+        return far > from && far < to;
+      }) /
+      (Math.PI * (to ** 2 - from ** 2));
+    expect(ring(0, 5)).toBe(0);
+    expect(ring(5, 9.5)).toBeGreaterThan(0.95);
+    expect(ring(11, 18)).toBeLessThan(0.3);
   });
 
   it('says what hangs in the air, and at which height', async () => {
