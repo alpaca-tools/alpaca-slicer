@@ -1,10 +1,20 @@
 /** Strong spots while someone sets them: hatched where they are, with a number on each to grab it by. */
 import * as THREE from 'three';
-import { moveSpot, nextSize, resizeSpot, strengthenAt } from '../commands/strengthen.ts';
+import { moveSpot, nextSize, resizeSpot, sizeAt, strengthenAt } from '../commands/strengthen.ts';
 import { frameOf } from '../project/frame.ts';
-import { getMesh } from '../project/meshes.ts';
+import { holeAt } from '../project/holes.ts';
+import { getMesh, itemBox } from '../project/meshes.ts';
 import { shapeOf } from '../project/shapes.ts';
-import { acrossOf, firstOf, intoSpot, middleBelow, spotAt, spotsOf } from '../project/spots.ts';
+import {
+  acrossOf,
+  firstOf,
+  intoSpot,
+  middleBelow,
+  type Place,
+  placeOn,
+  spotAt,
+  spotsOf,
+} from '../project/spots.ts';
 import { app, itemsOn, type State, set, settle } from '../project/store.ts';
 import type { Item, Part, Vec3 } from '../project/types.ts';
 import { handle, overlay } from './grips.ts';
@@ -18,16 +28,15 @@ interface At {
 
 interface Host {
   camera: THREE.Camera;
+  rayAt(e: At): THREE.Ray;
   hitsAt(e: At): Hit[];
   invalidate(): void;
 }
 
-/** What is under the pointer: a point on the surface of an object, and the spot that it is in. */
+/** What is under the pointer: a place on an object, and the spot that it is in. */
 interface Under {
   item: Item;
-  point: Vec3;
-  /** Where the surface looks there. */
-  out: Vec3;
+  place: Place;
   spot: Part | null;
 }
 
@@ -35,6 +44,12 @@ interface Under {
 const STILL = 4;
 /** From one side of a spot to the other. */
 const STRIPES = 9;
+/** Millimetres. Someone who points into a wider hole points past the object. */
+const WIDEST = 40;
+/** A spot that is moved into a hole has to be so many times as wide, for something of it to show around it. */
+const AROUND = 1.35;
+/** So far from its middle, in sizes of a spot, something of it is still to be seen beside a hole. */
+const ASIDE = 0.38;
 /** Where to look whether anything of a spot is in sight. */
 const LOOKS = [
   [0, 0],
@@ -131,7 +146,7 @@ export class Spotter {
     const up = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 1);
     for (const { element, spot, center } of this.numbers.values()) {
       const middle = new THREE.Vector3(...center);
-      const by = acrossOf(item, spot) * 0.3;
+      const by = acrossOf(item, spot) * ASIDE;
       const seen = LOOKS.some(([x, y]) => {
         const to = middle
           .clone()
@@ -140,8 +155,7 @@ export class Spotter {
         const way = to.sub(camera.position).normalize();
         const hit = firstOf(item, camera.position.toArray(), way.toArray());
         if (!hit) return false;
-        const point = camera.position.clone().addScaledVector(way, hit.far).toArray();
-        return spotAt({ ...item, parts: [spot] }, point);
+        return spotAt({ ...item, parts: [spot] }, hit.point);
       });
       element.classList.toggle('far', !seen);
       const p = middle.project(camera);
@@ -150,20 +164,50 @@ export class Spotter {
     }
   }
 
-  private under(e: At): Under | null {
-    for (const hit of this.host.hitsAt(e)) {
-      const item = app().project.items.find((i) => i.id === hit.item);
-      if (item?.parts.find((p) => p.id === hit.part)?.type !== 'part') continue;
-      // The side that is seen, whichever way the file has it.
-      const away = hit.point.clone().sub(this.host.camera.position).dot(hit.normal) > 0;
-      const out = hit.normal
-        .clone()
-        .multiplyScalar(away ? -1 : 1)
-        .toArray();
-      const point = hit.point.toArray();
-      return { item, point, out, spot: spotAt(item, point) };
+  /** What is under the pointer, for a new spot or for one that is held. */
+  private under(e: At, held?: number): Under | null {
+    const { project, plate } = app();
+    const items = itemsOn(project, plate);
+    const seen = this.host.hitsAt(e).find((hit) => {
+      const item = items.find((i) => i.id === hit.item);
+      return item?.parts.find((p) => p.id === hit.part)?.type === 'part';
+    });
+    const ray = this.host.rayAt(e);
+    const [from, way] = [ray.origin.toArray(), ray.direction.toArray()];
+    const far = seen ? ray.origin.distanceTo(seen.point) : Infinity;
+    const point = seen?.point.toArray();
+    // In a hole there is nothing to point at, or only what is behind it.
+    for (const item of this.along(ray, far, items)) {
+      // The size of one that is held stays.
+      const most = held ? held / AROUND : WIDEST;
+      const widest = held || !seen ? most : nextSize(item);
+      const place = holeAt(item, { from, way, far }, widest, most);
+      if (!place) continue;
+      const on = point && seen?.item === item.id ? spotAt(item, point) : null;
+      return { item, place, spot: on ?? spotAt(item, place.point) };
     }
-    return null;
+    const item = items.find((i) => i.id === seen?.item);
+    if (!seen || !item || !point) return null;
+    // The side that is seen, whichever way the file has it.
+    const out = seen.normal.clone().multiplyScalar(ray.direction.dot(seen.normal) > 0 ? -1 : 1);
+    return { item, place: placeOn(item, point, out.toArray()), spot: spotAt(item, point) };
+  }
+
+  /** The objects that a line of sight comes past before its end, the nearest first. */
+  private along(ray: THREE.Ray, far: number, items: Item[]): Item[] {
+    const box = new THREE.Box3();
+    const at = new THREE.Vector3();
+    return items
+      .map((item) => {
+        const { min, max } = itemBox(item);
+        box.min.fromArray(min);
+        box.max.fromArray(max);
+        const near = box.containsPoint(ray.origin) ? ray.origin : ray.intersectBox(box, at);
+        return { item, far: near?.distanceTo(ray.origin) ?? Infinity };
+      })
+      .filter((i) => i.far < far)
+      .sort((a, b) => a.far - b.far)
+      .map((i) => i.item);
   }
 
   /** Hatches what the next spot would hold. */
@@ -178,8 +222,8 @@ export class Spotter {
     }
     this.hinted = next;
     if (at && next) {
-      const size = nextSize(next);
-      const [x, y, z] = middleBelow(next, at.point, at.out, size);
+      const size = sizeAt(next, at.place);
+      const [x, y, z] = middleBelow(at.place, size);
       const f = 2 / size;
       const into = [f, 0, 0, 0, 0, f, 0, 0, 0, 0, f, 0, -x * f, -y * f, -z * f, 1];
       const mark: Mark = { shape: 'sphere', into, stripes: STRIPES, weight: 0.5 };
@@ -229,9 +273,11 @@ export class Spotter {
     if (!held) return this.hint(null);
     const item = app().project.items.find((i) => i.id === held.item);
     const spot = item?.parts.find((p) => p.id === held.spot);
-    const at = this.under({ clientX: e.clientX + held.by[0], clientY: e.clientY + held.by[1] });
+    if (!item || !spot) return;
+    const middle = { clientX: e.clientX + held.by[0], clientY: e.clientY + held.by[1] };
+    const at = this.under(middle, acrossOf(item, spot));
     // Beside the object it stays where it was.
-    if (item && spot && at?.item === item) moveSpot(item, spot, at.point, at.out, press.merge);
+    if (at?.item === item) moveSpot(item, spot, at.place, press.merge);
   }
 
   up(e: PointerEvent) {
@@ -242,7 +288,7 @@ export class Spotter {
     if (press.moved || Math.hypot(e.clientX - press.x, e.clientY - press.y) >= STILL) return;
     const at = this.under(e);
     this.hint(null);
-    if (at) strengthenAt(at.item, at.point, at.out);
+    if (at) strengthenAt(at.item, at.place);
     else set({ part: null });
   }
 

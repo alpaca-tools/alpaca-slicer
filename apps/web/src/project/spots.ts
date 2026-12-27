@@ -80,37 +80,81 @@ export function spotAt(item: Item, point: Vec3): Part | null {
   return found;
 }
 
-const solids = (item: Item): Canvas[] =>
-  item.parts
-    .filter((p) => p.type === 'part')
-    .map((p) => new Canvas(getMesh(p.mesh), partOnPlate(item, p)));
+interface Solid {
+  part: Part;
+  canvas: Canvas;
+  /** From the plate to the mesh. */
+  back: Mat4;
+}
+const bodies = new WeakMap<Item, Solid[]>();
+function solids(item: Item): Solid[] {
+  let found = bodies.get(item);
+  if (!found) {
+    found = item.parts
+      .filter((p) => p.type === 'part')
+      .map((part) => {
+        const matrix = partOnPlate(item, part);
+        return { part, canvas: new Canvas(getMesh(part.mesh), matrix), back: invert(matrix) };
+      });
+    bodies.set(item, found);
+  }
+  return found;
+}
 
-/** The first surface on the way from a point: how far away it is, and whether the way leads out there. */
-export function firstOf(item: Item, from: Vec3, way: Vec3): { far: number; out: boolean } | null {
-  let first: { far: number; out: boolean } | null = null;
-  for (const canvas of solids(item)) {
-    const back = invert(canvas.matrix);
+/** Where a way meets the surface of an object. */
+export interface Surface {
+  /** How long the way is until there. */
+  far: number;
+  point: Vec3;
+  /** Where the surface looks. */
+  normal: Vec3;
+  /** Whether the way leads out there. */
+  out: boolean;
+  part: Part;
+}
+
+/** The first surface on the way from a point. */
+export function firstOf(item: Item, from: Vec3, way: Vec3): Surface | null {
+  let first: Surface | null = null;
+  for (const { part, canvas, back } of solids(item)) {
     const hit = firstHit(canvas.mesh, moved(back, from), turned(back, way));
     if (!hit || (first && first.far <= hit.far)) continue;
-    const n = canvas.normal(hit.facet);
-    first = { far: hit.far, out: n[0] * way[0] + n[1] * way[1] + n[2] * way[2] > 0 };
+    const point = from.map((v, i) => v + way[i] * hit.far) as Vec3;
+    const normal = canvas.normal(hit.facet);
+    const out = normal[0] * way[0] + normal[1] * way[1] + normal[2] * way[2] > 0;
+    first = { far: hit.far, point, normal, out, part };
   }
   return first;
 }
 
-/** How thick an object is behind a point on its surface, which looks `out`. */
-export function thicknessAt(item: Item, point: Vec3, out: Vec3): number {
+/** Where someone points at an object: a place on its surface, or a hole in it. */
+export interface Place {
+  /** On the surface; of a hole the middle of its opening. */
+  point: Vec3;
+  /** Where the surface looks there, or would without the hole. */
+  out: Vec3;
+  /** How thick the object is below, or beside the hole. */
+  thick: number;
+  /** How wide the hole is, if there is one. */
+  hole?: number;
+  /** How thick the object is around the hole, and which way. */
+  wall?: { thick: number; out: Vec3 };
+}
+
+/** The place at a point on the surface, which looks `out`. */
+export function placeOn(item: Item, point: Vec3, out: Vec3): Place {
   const skin = 0.01;
   const from = point.map((v, i) => v - out[i] * skin) as Vec3;
-  return (firstOf(item, from, out.map((v) => -v) as Vec3)?.far ?? 0) + skin;
+  const below = firstOf(item, from, out.map((v) => -v) as Vec3);
+  return { point, out, thick: (below?.far ?? 0) + skin };
 }
 
 /**
- * Where the middle of a spot goes when someone points at the surface: a little below it, for most of the
- * load is near the surface, but in the middle of what is thin.
+ * Where the middle of a spot goes when someone points at a place: a little below the surface, for most of
+ * the load is near it, but in the middle of what is thin.
  */
-export function middleBelow(item: Item, point: Vec3, out: Vec3, size: number): Vec3 {
-  const depth = Math.min(thicknessAt(item, point, out) / 2, size / 4);
+export function middleBelow({ point, out, thick }: Place, size: number): Vec3 {
+  const depth = Math.min(thick / 2, size / 4);
   return point.map((v, i) => Math.round((v - out[i] * depth) * 100) / 100) as Vec3;
 }
 
@@ -120,7 +164,7 @@ export const isIn = (item: Item, point: Vec3): boolean =>
 
 /** How far a point is from the object; 0 inside of it. */
 export const distanceTo = (item: Item, point: Vec3): number =>
-  isIn(item, point) ? 0 : Math.min(...solids(item).map((canvas) => nearest(canvas, point).far));
+  isIn(item, point) ? 0 : Math.min(...solids(item).map(({ canvas }) => nearest(canvas, point).far));
 
 /** Whether walls and closed layers leave nothing to fill where an object is only so thick. */
 export function isFull(thickness: number, out: Vec3, config: Config): boolean {
