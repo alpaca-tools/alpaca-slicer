@@ -2,8 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { z } from 'zod';
 import { openBytes, openExample, undo } from '../commands/objects.ts';
 import { act, command, commands, execute } from '../commands/registry.ts';
-import { app, itemsOn, set, useApp } from '../project/store.ts';
-import { mountViewer, unmountViewer, viewer } from '../viewer/viewer.ts';
+import { app, itemsOn, notify, set, useApp } from '../project/store.ts';
+import { mountViewer, unmountViewer, viewer, viewerProblem } from '../viewer/viewer.ts';
 import { About, GitHub } from './About.tsx';
 import { isMac, Keys, useKey } from './bits.tsx';
 import { cutKey } from './CutBar.tsx';
@@ -205,6 +205,7 @@ export function App() {
   useEffect(() => {
     if (!ready || !canvas.current) return;
     const v = mountViewer(canvas.current);
+    if (!v) return notify(viewerProblem()!, { error: true });
     const watch = new ResizeObserver(() => {
       const height = bottom.current?.offsetHeight ?? 0;
       v.setInset(height);

@@ -103,7 +103,10 @@ function linkPreview(site = process.env.SITE_URL): Plugin {
       tag('og:type', 'website'),
       tag('og:url', url('')),
       tag('og:title', 'Alpaca Slicer'),
-      tag('og:description', 'Drop a 3D file, change what matters, print. All in your browser.'),
+      tag(
+        'og:description',
+        'The 3D-printing slicer that is made for agents. Claude slices on your computer, or you do, right in your browser.',
+      ),
       tag('og:image', url('social.png')),
       tag('og:image:width', '1280'),
       tag('og:image:height', '640'),

@@ -1,6 +1,17 @@
 {
   "$schema": "https://biomejs.dev/schemas/2.6.12/schema.json",
-  "files": { "includes": ["**", "!**/dist", "!**/public", "!docs", "!**/*.json", "!test-results"] },
+  "files": {
+    "includes": [
+      "**",
+      "!**/dist",
+      "!**/public",
+      "!docs",
+      "!**/*.json",
+      "!test-results",
+      "!packages/local/plate.html",
+      "!packages/local/skills"
+    ]
+  },
   "formatter": { "indentStyle": "space", "indentWidth": 2, "lineWidth": 100 },
   "javascript": { "formatter": { "quoteStyle": "single" } },
   "linter": {

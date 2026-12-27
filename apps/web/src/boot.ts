@@ -7,6 +7,7 @@ import { lastSetup } from './commands/settings.ts';
 import { startLive } from './engine/live.ts';
 import { startSlicing } from './engine/slicing.ts';
 import type { Schema } from './engine/types.ts';
+import { isHeadless } from './local/client.ts';
 import { connect } from './local/printers.ts';
 import { restore, startAutosave } from './project/autosave.ts';
 import { app, set } from './project/store.ts';
@@ -65,7 +66,7 @@ function loadRest() {
 
 export async function boot() {
   try {
-    const saved = restore().catch(() => null);
+    const saved = isHeadless ? null : restore().catch(() => null);
     const [schema, bundle] = await Promise.all([
       json<Schema>('engine/schema.json'),
       json<PresetBundle>('presets/bambu.json'),
@@ -82,7 +83,7 @@ export async function boot() {
       old.filaments.every((f) => catalog.find('filament', f.preset));
     const project = usable ? old : fresh;
     set({ schema, catalog, project, plate: project.plates[0].id, ready: true });
-    startAutosave();
+    if (!isHeadless) startAutosave();
     startLive();
     startSlicing();
     setTimeout(loadRest, LATER_MS);

@@ -4,13 +4,18 @@
  */
 import type { Setup, Start, Status } from '@alpaca/local/types';
 
-/** The server writes it into the page, new with each start. */
-const token =
+/** The server writes these into the page. */
+const told = (name: string) =>
   typeof document === 'undefined'
     ? null
-    : document.querySelector<HTMLMetaElement>('meta[name="alpaca-local"]')?.content;
+    : document.querySelector<HTMLMetaElement>(`meta[name="alpaca-${name}"]`)?.content;
+
+/** New with each start. */
+const token = told('local');
 
 export const isLocal = !!token;
+/** An agent works here alone, in a browser without a window. Nobody can look or click. */
+export const isHeadless = !!told('headless');
 export const proof: Record<string, string> = token ? { 'X-Alpaca-Token': token } : {};
 
 async function ask(path: string, init: RequestInit = {}): Promise<Response> {

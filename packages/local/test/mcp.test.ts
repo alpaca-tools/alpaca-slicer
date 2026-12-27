@@ -22,14 +22,20 @@ const way: Way = {
 };
 const studio = { open: vi.fn(async (_file: string) => {}) };
 
-async function connect(more: Partial<Surroundings> = {}, name = 'claude-ai') {
+async function connect(
+  more: Partial<Surroundings> = {},
+  name = 'claude-ai',
+  options: ConstructorParameters<typeof Client>[1] = {},
+  prepare: (client: Client) => void = () => {},
+) {
   const met = vi.fn();
   const server = createServer(
     { way, studio, printers: () => true, folder: async () => '/a/folder', ...more },
     met,
   );
   const [ours, theirs] = InMemoryTransport.createLinkedPair();
-  const client = new Client({ name, version: '1.0.0' });
+  const client = new Client({ name, version: '1.0.0' }, options);
+  prepare(client);
   await Promise.all([server.connect(theirs), client.connect(ours)]);
   /** What a tool says, and what it says in it. */
   const use = async (tool: string, input: Record<string, unknown> = {}, options = {}) => {
@@ -64,6 +70,7 @@ describe('what agents see', () => {
       'run_commands',
       'describe_commands',
       'take_picture',
+      'show_plate',
       'save_file',
     ];
     expect(await names({ studio: null, printers: () => false })).toEqual(plain);
@@ -74,7 +81,12 @@ describe('what agents see', () => {
       'save_to_printer',
       'start_print',
     ]);
-    expect(toolsForEveryone().map((t) => t.name)).toEqual([...plain, 'open_in_bambu_studio']);
+    expect(toolsForEveryone().map((t) => t.name)).toEqual([
+      ...plain.slice(0, -1),
+      'get_guide',
+      'save_file',
+      'open_in_bambu_studio',
+    ]);
   });
 
   it('is short enough that nobody cuts it, and says what a tool does to the world', async () => {
@@ -92,6 +104,7 @@ describe('what agents see', () => {
       'get_project',
       'describe_commands',
       'take_picture',
+      'show_plate',
       'list_printers',
     ]);
     // These reach out of the slicer, so their user gets asked about each on its own.
@@ -415,5 +428,275 @@ describe('the other tools', () => {
     const { use } = await connect();
     const { texts } = await use('get_project');
     expect(texts).toEqual(['{"plates":[]}', expect.stringMatching(/a new page was opened/)]);
+  });
+});
+
+describe('the view of the plate', () => {
+  const VIEW = 'ui://alpaca-slicer/plate.html';
+  const view = '<!doctype html><title>Plate</title>';
+  const shows = {
+    capabilities: {
+      extensions: { 'io.modelcontextprotocol/ui': { mimeTypes: ['text/html;profile=mcp-app'] } },
+    },
+  };
+  beforeEach(() => {
+    page.view_plate = ({ plate }) => ({
+      data: 'x'.repeat(250_000),
+      said: { plate: plate ?? 1, sliced: false },
+      state: 'as it was',
+    });
+    page.plate_state = () => ({ state: 'as it was' });
+    page.take_picture = () => ({ image: 'QUJD', type: 'image/jpeg', shows: 'the models' });
+  });
+
+  it('is a page that programs can load, and only they get what it shows', async () => {
+    const { client } = await connect({ view }, 'claude-ai', shows);
+    const { tools } = await client.listTools();
+    const meta = Object.fromEntries(tools.map((t) => [t.name, t._meta]));
+    expect(meta.show_plate).toEqual({ ui: { resourceUri: VIEW }, 'ui/resourceUri': VIEW });
+    expect(meta.plate_data).toEqual({ ui: { resourceUri: VIEW, visibility: ['app'] } });
+    expect(meta.open_model).toBeUndefined();
+    const { contents } = await client.readResource({ uri: VIEW });
+    expect(contents).toMatchObject([
+      { uri: VIEW, mimeType: 'text/html;profile=mcp-app', text: view },
+    ]);
+  });
+
+  it('gets what it shows in pieces, while the slicer is at work', async () => {
+    const { use } = await connect({ view }, 'claude-ai', shows);
+    const { said, content } = await use('show_plate', { plate: 2 });
+    expect(said).toEqual({
+      view: expect.any(String),
+      parts: 3,
+      buttons: ['save_file', 'open_in_bambu_studio'],
+      plate: 2,
+      sliced: false,
+    });
+    expect(content).toHaveLength(1);
+    let end = () => {};
+    page.slice = () =>
+      new Promise((resolve) => {
+        end = () => resolve({});
+      });
+    const slicing = use('run_commands', { steps: [{ command: 'slice' }] });
+    let all = '';
+    for (let part = 0; part < 3; part++)
+      all += (await use('plate_data', { view: said.view, part })).texts[0];
+    expect(all).toBe('x'.repeat(250_000));
+    end();
+    await slicing;
+    for (const wrong of [
+      { view: said.view, part: 3 },
+      { view: 'another', part: 0 },
+    ])
+      expect(await use('plate_data', wrong)).toMatchObject({
+        isError: true,
+        texts: [expect.stringMatching(/^unknown view/)],
+      });
+  });
+
+  it('comes with a picture where the program doesn’t say that it shows views', async () => {
+    const picture = { type: 'image', data: 'QUJD', mimeType: 'image/jpeg' };
+    const quiet = await (await connect({ view })).use('show_plate');
+    expect(quiet.said.view).toBeTruthy();
+    expect(quiet.content[1]).toEqual(picture);
+    const without = await (await connect()).use('show_plate');
+    // The plate that was asked for, and not the one that is shown.
+    await (await connect()).use('show_plate', { plate: 2 });
+    expect(wishes.at(-1)).toMatchObject({ name: 'take_picture', input: { plate: 2 } });
+    const note = expect.stringMatching(/may not show this to the user/);
+    expect(without.said).toEqual({ plate: 1, sliced: false, note });
+    expect(without.content[1]).toEqual(picture);
+    // A tab from before there was a view.
+    page.view_plate = () => {
+      throw new Error('There is no command view_plate. describe_commands lists them.');
+    };
+    const old = await (await connect({ view })).use('show_plate');
+    expect(old).toMatchObject({ isError: false, said: { note } });
+    expect(old.content[1]).toEqual(picture);
+  });
+
+  it('saves what it shows, and nothing else', async () => {
+    page.slice = () => ({ ok: true });
+    page.save_file = () => ({ saved: 'a.gcode.3mf', path: '/home/a/a.gcode.3mf' });
+    const { use } = await connect({ view }, 'claude-ai', shows);
+    const { said } = await use('show_plate', { plate: 2 });
+    const save = (view: string) => use('save_file', { format: 'gcode.3mf', plate: 2, view });
+    expect((await save(said.view)).said).toMatchObject({ saved: 'a.gcode.3mf' });
+    // The page doesn't get to know the view.
+    expect(wishes.at(-1)!.input).toEqual({ format: 'gcode.3mf', plate: 2 });
+    page.plate_state = () => ({ state: 'another' });
+    wishes.length = 0;
+    const changed = { isError: true, texts: ['The plate has changed since.'] };
+    expect(await save(said.view)).toMatchObject(changed);
+    expect(await use('open_in_bambu_studio', { plate: 2, view: said.view })).toMatchObject(changed);
+    // One from before the program was started anew.
+    expect(await save('older')).toMatchObject(changed);
+    expect(wishes.filter((w) => w.name !== 'plate_state')).toEqual([]);
+  });
+});
+
+describe('without a window', () => {
+  const headless = { headless: true };
+  const question = {
+    id: 'q1',
+    printer: 'lan',
+    title: 'Cup, 40 min, 8 g',
+    plate: 'Textured PEI Plate',
+    needs: [
+      { slot: 0, type: 'PLA', id: 'GFA00', color: '#FFFFFF' },
+      { slot: 2, type: 'PETG', id: 'GFG00', color: '#000000' },
+    ],
+    spools: [
+      { slot: 0, place: 'slot 1', type: 'PLA', name: 'PLA Basic', color: '#FFFFFF' },
+      { slot: 1, place: 'slot 2', type: 'PETG', name: 'PETG HF', color: '#000000' },
+      { slot: 3, place: 'slot 4', type: 'PLA', color: '#FF0000' },
+    ],
+    slots: [0, null],
+  };
+  const forms = { capabilities: { elicitation: { form: {} } } };
+  /** A program whose user answers like this. */
+  const answering = (answer: () => any, seen: any[] = []) =>
+    connect(headless, 'claude-code', forms, (client) =>
+      client.setRequestHandler('elicitation/create', async ({ params }) => {
+        seen.push(params);
+        return answer();
+      }),
+    );
+  beforeEach(() => {
+    page.slice = () => ({});
+    page.ask_to_print = () => question;
+    page.print_confirmed = () => ({ started: true, printer: 'lan' });
+  });
+
+  it('nothing says that the user sees it', async () => {
+    const { client, use } = await connect(headless);
+    const { tools } = await client.listTools();
+    const told = JSON.stringify([client.getInstructions(), tools]);
+    expect(client.getInstructions()!.length).toBeLessThan(2048);
+    expect(told).not.toMatch(/browser|They see every|user sees every|clicked|Never click/);
+    const picture = tools.find((t) => t.name === 'take_picture')!;
+    expect(JSON.stringify(picture.inputSchema)).not.toContain('user');
+    page.get_project = () => ({ plates: [] });
+    opened = true;
+    expect((await use('get_project')).texts).toEqual(['{"plates":[]}']);
+  });
+
+  it('the user is asked by the agent’s program, and a print starts with what they say', async () => {
+    const seen: any[] = [];
+    const { use } = await answering(
+      () => ({ action: 'accept', content: { filament_1: '3', filament_2: '1', timelapse: true } }),
+      seen,
+    );
+    expect((await use('start_print', { printer: 'lan' })).said.started).toBe(true);
+    expect(seen).toHaveLength(1);
+    expect(seen[0].message).toMatch(/^Print on lan\? Cup, 40 min, 8 g\./);
+    const { properties, required } = seen[0].requestedSchema;
+    expect(properties.filament_1).toMatchObject({ default: '0' });
+    expect(properties.filament_1.oneOf.map((o: any) => o.const)).toEqual(['0', '3']);
+    expect(properties.filament_2.oneOf.map((o: any) => o.const)).toEqual(['1']);
+    expect(required).toEqual(['filament_1', 'filament_2']);
+    expect(wishes.map((w) => w.name)).toEqual(['slice', 'ask_to_print', 'print_confirmed']);
+    expect(wishes[2]).toMatchObject({
+      input: { id: 'q1', slots: [3, 1], levelling: true, timelapse: true },
+      outside: true,
+      local: true,
+    });
+  });
+
+  it('nothing starts without a yes', async () => {
+    for (const [answer, says] of [
+      [{ action: 'decline' }, /decided against/],
+      [{ action: 'cancel' }, /decided against/],
+      // Neither a spool of another material nor none at all.
+      [{ action: 'accept', content: { filament_1: '1', filament_2: '1' } }, /isn’t clear/],
+      [{ action: 'accept', content: { filament_1: '0' } }, /isn’t clear|required|invalid/i],
+    ] as const) {
+      const { use } = await answering(() => answer);
+      const { texts } = await use('start_print', { printer: 'lan' }).catch((e) => ({
+        texts: [e.message],
+      }));
+      expect(texts[0]).toMatch(says);
+    }
+    expect(wishes.map((w) => w.name)).not.toContain('print_confirmed');
+  });
+
+  it('a slow way to the printer can be waited for, and nothing is done twice', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      let end = (_: unknown) => {};
+      page.print_confirmed = page.save_to_printer = (_, { progress }) => {
+        progress?.(40);
+        return new Promise((resolve) => {
+          end = resolve;
+        });
+      };
+      const yes = () => ({ action: 'accept', content: { filament_1: '0', filament_2: '1' } });
+      const asked: any[] = [];
+      const { use } = await answering(yes, asked);
+      for (const [tool, command] of [
+        ['start_print', 'print_confirmed'],
+        ['save_to_printer', 'save_to_printer'],
+      ] as const) {
+        wishes.length = 0;
+        const did = () => wishes.filter((w) => w.name === command);
+        const call = () => use(tool, { printer: 'lan' }, { timeout: 600_000 });
+        const first = call();
+        await vi.waitFor(() => expect(did()).toHaveLength(1));
+        await vi.advanceTimersByTimeAsync(100_000);
+        expect((await first).said).toMatch(
+          /^The file is still on its way, 40 % so far\. Do the same/,
+        );
+        const second = call();
+        await vi.advanceTimersByTimeAsync(1000);
+        end({ printer: 'lan' });
+        expect((await second).said).toEqual({
+          printer: 'lan',
+          note: expect.stringMatching(/wasn’t done again/),
+        });
+        expect(did()).toHaveLength(1);
+        // And the one after that is a new one.
+        const third = call();
+        await vi.waitFor(() => expect(did()).toHaveLength(2));
+        end({ printer: 'lan' });
+        expect((await third).said).toEqual({ printer: 'lan' });
+      }
+      expect(asked).toHaveLength(2);
+
+      // What came of it isn't taken for the plate that is there by now.
+      for (const fails of [false, true]) {
+        wishes.length = 0;
+        const call = () => use('save_to_printer', { printer: 'lan' }, { timeout: 600_000 });
+        const first = call();
+        await vi.waitFor(() => expect(wishes.at(-1)?.name).toBe('save_to_printer'));
+        await vi.advanceTimersByTimeAsync(100_000);
+        await first;
+        page.new_project = () => ({});
+        await use('run_commands', { steps: [{ command: 'new_project' }] });
+        const second = call();
+        end(fails ? Promise.reject(new Error('The card is full.')) : { printer: 'lan' });
+        if (fails)
+          expect(await second).toMatchObject({
+            isError: true,
+            texts: ['Your earlier call failed: The card is full.'],
+          });
+        else
+          expect((await second).said).toEqual({
+            earlier: { printer: 'lan' },
+            note: expect.stringMatching(/Nothing was done for the plate as it is now/),
+          });
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('nothing starts where the program can’t ask', async () => {
+    const { use } = await connect(headless);
+    expect(await use('start_print', { printer: 'lan' })).toMatchObject({
+      isError: true,
+      texts: [expect.stringMatching(/no way to ask them. Use save_to_printer/)],
+    });
+    expect(wishes).toEqual([]);
   });
 });

@@ -3,12 +3,22 @@
  * Claude app, and as a package that npx runs for all others. Both hold the same files.
  */
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  globSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { dirname, join } from 'node:path';
 import { zipSync } from 'fflate';
 import { rolldown } from 'rolldown';
+import { loadGuides } from '../packages/local/src/guides.ts';
 import { toolsForEveryone } from '../packages/local/src/mcp.ts';
 import { SITE, VERSION } from '../packages/local/src/site.ts';
+import { buildPlate } from './build-plate.ts';
 
 const root = join(import.meta.dirname, '..');
 const dist = join(root, 'apps/web/dist');
@@ -48,20 +58,30 @@ function licenseOf(name: string): string {
 const about = {
   name: NAME,
   version: VERSION,
-  description: 'Lets Claude and other agents slice 3D models for your printer, while you watch.',
+  description:
+    'The 3D-printing slicer that is made for agents: Claude slices for your printer, while you watch or in the background.',
   license: 'AGPL-3.0-or-later',
   author: 'Jonathan Hornung',
   homepage: SITE,
   repository: { type: 'git', url: `git+${SOURCE}.git` },
 };
 
-const LONG = `Alpaca Slicer turns 3D models into prints for Bambu Lab printers. It runs in your browser, and with this extension Claude works in it: it opens models from your computer, changes settings, makes spots stronger, paints, cuts, slices and saves the result. You see every step and can undo it.
+const LONG = `Alpaca Slicer turns 3D models into prints for Bambu Lab printers. With this extension, Claude does the work: it opens models from your computer, changes settings, makes spots stronger, paints, cuts, slices and saves the result.
+
+It works in the slicer in your browser, where you see every step and can undo it. Or without a window, and you get the plate shown in the conversation.
 
 Try: “Open the newest model in my downloads and slice it.”
 
 The slicing happens on your computer. What Claude looks at, like names, sizes and pictures of your models, goes into your conversation.`;
 
-const packages = await bundle();
+// A skill with a mistake would only be missing, and nobody would notice.
+await loadGuides(join(root, 'packages/local/skills'), true);
+for (const file of globSync('**/*.md', { cwd: join(root, 'packages/local/skills') }))
+  add(`skills/${file.replaceAll('\\', '/')}`, read(`packages/local/skills/${file}`));
+
+const [inServer, plate] = await Promise.all([bundle(), buildPlate()]);
+add('plate.html', plate.html);
+const packages = [...new Set([...inServer, ...plate.packages])].sort();
 add('bambu-ca.pem', read('packages/local/bambu-ca.pem'));
 add('icon.png', read('packages/local/icon.png'));
 add('LICENSE', read('LICENSE'));
@@ -87,19 +107,42 @@ add(
       display_name: 'Alpaca Slicer',
       long_description: LONG,
       author: { name: about.author, url: 'https://alpacatools.org' },
-      documentation: `${SOURCE}#for-agents`,
+      documentation: `${SOURCE}#add-it-to-your-agent`,
       support: `${SOURCE}/issues`,
       icon: 'icon.png',
       server: {
         type: 'node',
         entry_point: 'server/index.js',
-        // biome-ignore lint/suspicious/noTemplateCurlyInString: Claude puts its folder there
-        mcp_config: { command: 'node', args: ['${__dirname}/server/index.js'] },
+        mcp_config: {
+          command: 'node',
+          // biome-ignore lint/suspicious/noTemplateCurlyInString: Claude puts its folder there
+          args: ['${__dirname}/server/index.js'],
+          // biome-ignore lint/suspicious/noTemplateCurlyInString: and here what the user has chosen
+          env: { ALPACA_HEADLESS: '${user_config.headless}' },
+        },
+      },
+      user_config: {
+        headless: {
+          type: 'boolean',
+          title: 'Work without a window',
+          description:
+            'Claude slices in the background and shows you the plate in the conversation, instead of working in a browser tab that you can watch. This needs Chrome, Edge, Brave or Chromium.',
+          default: false,
+        },
       },
       tools: toolsForEveryone(),
       // Those for printers, where some are set up.
       tools_generated: true,
-      keywords: ['3d-printing', 'slicer', 'bambu-lab', '3mf', 'gcode'],
+      keywords: [
+        '3d-printing',
+        'slicer',
+        'bambu-lab',
+        '3mf',
+        'gcode',
+        'mcp-app',
+        'skills',
+        'headless',
+      ],
       compatibility: { platforms: ['darwin', 'win32', 'linux'], runtimes: { node: '>=20' } },
     },
     null,

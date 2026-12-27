@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Alpaca Slicer</title>
+    <style>
+      /* style.css */
+    </style>
+  </head>
+  <body>
+    <main>
+      <section class="stage" aria-label="The plate">
+        <img alt="The plate" hidden />
+        <div class="top">
+          <fieldset class="segments" id="view" hidden>
+            <legend>View</legend>
+            <label><input type="radio" name="view" value="model" checked />Model</label>
+            <label><input type="radio" name="view" value="layers" />Layers</label>
+          </fieldset>
+          <button type="button" id="full" hidden>
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path /></svg>
+          </button>
+        </div>
+        <div class="tell" id="tell">
+          <p role="status">Loading the plate…</p>
+          <button type="button" class="quiet" hidden></button>
+        </div>
+      </section>
+      <section class="layers" id="layers" aria-label="Layers" hidden>
+        <label class="height">
+          <input type="range" min="0" step="1" aria-label="Highest shown layer" />
+          <span aria-hidden="true"><b></b> mm <small></small></span>
+        </label>
+        <div class="legend">
+          <fieldset class="segments" id="by" hidden>
+            <legend>What the colours show</legend>
+            <label><input type="radio" name="by" value="filament" checked />Filament</label>
+            <label><input type="radio" name="by" value="feature" />Line type</label>
+          </fieldset>
+          <ul></ul>
+        </div>
+      </section>
+      <section class="info" id="info" aria-label="The print" hidden>
+        <div class="words">
+          <h1 tabindex="-1">Plate</h1>
+          <p class="result"></p>
+          <p class="warning" hidden></p>
+          <p class="note" role="status"></p>
+        </div>
+        <div class="actions"></div>
+      </section>
+    </main>
+    <script type="module">
+      /* main.ts */
+    </script>
+  </body>
+</html>

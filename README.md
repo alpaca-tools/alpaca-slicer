@@ -1,11 +1,12 @@
 <h1 align="center">Alpaca Slicer</h1>
 
 <p align="center">
-  <b>Drop a 3D file, change what matters, print. All in your browser.</b>
+  <b>The 3D-printing slicer that is made for agents.</b><br>
+  Claude slices on your computer, with a window or without. Or do it yourself, right in your browser.
 </p>
 
 <p align="center">
-  <a href="https://slicer.alpacatools.org/"><b>Open Alpaca Slicer</b></a>
+  <a href="#add-it-to-your-agent"><b>Add it to your agent</b></a> · <a href="https://slicer.alpacatools.org/"><b>Open it in your browser</b></a>
 </p>
 
 <p align="center">
@@ -22,20 +23,99 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-blue" alt="AGPL-3.0 license"></a>
 </p>
 
-Your print is one sentence: _Print on A1 in PLA Basic with 0.20 mm layers, 2 walls, 15 % grid infill, no
-supports and a brim if needed._ Click a word to change it, and the layers follow at once. That is a quick
-preview; the exact slice replaces it a moment later, and only that one goes to your printer.
+_“Open the newest model in my downloads, make its hook stronger and slice it.”_ That is all it takes. Alpaca Slicer
+is an [MCP](https://modelcontextprotocol.io) server first: everything it can do is there for Claude and other
+agents, not just a button that starts a slicer. They measure the model, choose the settings, look at the result
+from all sides and say what it costs in time and filament.
 
-The exact slice comes from the engine of [OrcaSlicer](https://github.com/OrcaSlicer/OrcaSlicer), compiled
-for the browser, with all of its settings. They stay out of the way until you search for them.
+- **It runs on your computer.** Your files stay there, and it reaches Bambu Studio and your printers.
+- **You choose how much you see.** Watch every step in your browser and undo what you don't like, or let the agent
+  work without a window and get the plate shown in the conversation.
+- **It is a light slicer in the browser, too.** [Open the page](https://slicer.alpacatools.org/), drop a file, print.
+  No agent, no install, no account.
 
-Your models never leave your computer. There is no account and no upload, and after the first visit it
-works offline.
+The exact slice comes from the engine of [OrcaSlicer](https://github.com/OrcaSlicer/OrcaSlicer), compiled for the
+browser, with all of its settings.
 
 > [!NOTE]
 > This is an early version. Look through the layers before you print.
 
+## Add it to your agent
+
+|                                      |                                                                                                         |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------- |
+| **Claude app**                       | [Download the extension](https://slicer.alpacatools.org/alpaca-slicer.mcpb), open it and choose Install |
+| **Claude Code**                      | `claude mcp add -s user alpaca-slicer -- npx -y https://slicer.alpacatools.org/alpaca-slicer.tgz`       |
+| **VS Code, Grok Build** (was Cursor) | **Add MCP** at the top right of [the slicer](https://slicer.alpacatools.org/), then a click             |
+| **Others**                           | `npx -y https://slicer.alpacatools.org/alpaca-slicer.tgz` as a local server (stdio)                     |
+
+All but the Claude app need [Node.js](https://nodejs.org) 20 or newer.
+
+### With a window, or without
+
+As it comes, the agent works in the slicer in your browser: in the tab that you have connected, or in one that it
+opens for you. You see every step, can undo it, and can go on by yourself at any time.
+
+With `--headless` at the end of the line, nothing opens. The agent has a slicer of its own in the background, and
+shows you the plate in the conversation, where your program can do that. In the Claude app this is a setting of the extension, **Work without a
+window**. On Linux without a screen, like on a server or in a container, it works like this by itself.
+
+- It needs Chrome, Chromium, Edge or Brave. `ALPACA_BROWSER` says where that is, if it isn't found.
+- It starts with an empty plate and ends with the program that started it. Conversations in the same program may share
+  it. To keep the work, have the agent save the project.
+- What it needs of the slicer comes from the website the first time. After that it is on your computer.
+- `ALPACA_HEADLESS` set to `1` or `0` decides it, too.
+
+### What the agent gets
+
+- **Tools.** `open_model` opens a file from your computer or the web. `run_commands` does what you can click, several
+  steps at once, and `describe_commands` explains the steps. `get_project` and `take_picture` look at what is there:
+  sizes, settings, times and grams, and the models or the layers from any side, with rulers to measure by.
+  `save_file` saves the plate or the project, and never replaces a file. `open_in_bambu_studio` opens the plate there.
+- **A view of the plate**, right in the conversation. Where the program has
+  [MCP Apps](https://github.com/modelcontextprotocol/ext-apps), `show_plate` lets you turn the plate, go through its
+  layers and save it. Elsewhere your agent gets a picture.
+- **Skills** that say how to do things well: slicing a model from start to end, making parts stronger, supports and
+  overhangs, printing in colours, and fine-tuning the quality. They come over MCP. Programs that don't know skills
+  yet read them with `get_guide`.
+- **Your printers**, once [they are set up](#with-your-printers): `list_printers`, `save_to_printer` and `start_print`.
+  A print only starts when you say yes to it, in the slicer or, without a window, in a form of your agent's program.
+  If that program has no such forms, it doesn't start.
+
+Only the presets that you have saved are out of its reach: it adds new ones, but never changes or deletes yours.
+
+What runs on your computer is a small program. It hands your agent's wishes to the page in your browser, where all the
+work happens, and no other website can use it. Your files stay on your computer. What the agent looks at, like names,
+sizes and pictures of your models, goes to whoever runs that agent.
+
+### Agents in the browser
+
+Agents that live in the browser don't need any of this. With [WebMCP](https://github.com/webmachinelearning/webmcp)
+they find the same commands as tools, for example `slicer_open_model`, `slicer_change_settings` and `slicer_slice`.
+Chrome has it behind a switch for now: `chrome://flags/#enable-webmcp-testing`. And in the console there is:
+
+```js
+alpaca.commands();
+await alpaca.run('add_shape', { shape: 'box', size_mm: [20, 20, 20] });
+await alpaca.run('change_settings', { settings: { wall_loops: 3 } });
+await alpaca.run('strengthen', { center_mm: [138, 128, 10], size_mm: 12 });
+await alpaca.run('set_filament', { number: 2, color: '#d22630' });
+await alpaca.run('paint_object', { filament: 2, facing: 'up' });
+await alpaca.run('slice');
+```
+
+## Or just open it
+
+[slicer.alpacatools.org](https://slicer.alpacatools.org/) is the whole slicer as a page. Your print is one sentence:
+_Print on A1 in PLA Basic with 0.20 mm layers, 2 walls, 15 % grid infill, no supports and a brim if needed._ Click a
+word to change it, and the layers follow at once. That is a quick preview; the exact slice replaces it a moment later,
+and only that one goes to your printer. All other settings stay out of the way until you search for them.
+
+Your models never leave your computer. There is no account and no upload, and after the first visit it works offline.
+
 ## What it does
+
+For you and for agents alike:
 
 <table>
   <tr>
@@ -68,55 +148,13 @@ works offline.
 - Cuts models in two, straight or at a slant, with pins, pegs or snaps to put them together again.
 - Shows every layer by line type, speed, layer time, filament, height or width.
 - Saves `.gcode.3mf` for the printer, plain G-code, or the project as 3MF.
-- [On your own computer](#with-your-printers) it also hands the plate to Bambu Studio or to your printer, and
+- [On your computer](#with-your-printers) it also hands the plate to Bambu Studio or to your printer, and
   knows which filaments are loaded.
-- Lets [Claude and other agents](#for-agents) do all of this while you watch.
-
-## For agents
-
-**Add MCP** at the top right brings Claude and other agents into the slicer. For the Claude app it is an extension
-that you download and open, for VS Code and Grok Build (was Cursor) a click, and for Claude Code a line in the
-terminal:
-
-```sh
-claude mcp add -s user alpaca-slicer -- npx -y https://slicer.alpacatools.org/alpaca-slicer.tgz
-```
-
-Any other program that speaks MCP takes the part after `--`. Then ask, for example: _Open the newest model in my
-downloads, make its hook stronger and slice it._ The agent works in the tab that you have connected, or opens the
-slicer for you. You see every step and can undo it.
-
-- `open_model` opens a file from your computer or the web.
-- `run_commands` does what you can click, several steps at once. `describe_commands` explains the steps. Only the
-  presets that you have saved are out of its reach: it adds new ones, but never changes or deletes yours.
-- `get_project` and `take_picture` look at what is there: sizes, settings, times and grams, and the models or the
-  layers from any side, with rulers to measure by.
-- `save_file` saves the plate or the project, and never replaces a file. `open_in_bambu_studio` opens the plate there.
-- `list_printers`, `save_to_printer` and `start_print` come along when [your printers](#with-your-printers) are set
-  up. A print only starts when you click for it.
-
-What this adds is a small program on your computer. It hands your agent's wishes to the page in your browser, where
-all the work happens, and no other website can use it. Your files stay on your computer. What the agent looks at,
-like names, sizes and pictures of your models, goes to whoever runs that agent.
-
-Agents that live in the browser don't need it. With [WebMCP](https://github.com/webmachinelearning/webmcp) they find
-the same commands as tools, for example `slicer_open_model`, `slicer_change_settings` and `slicer_slice`. Chrome has
-it behind a switch for now: `chrome://flags/#enable-webmcp-testing`. And in the console there is:
-
-```js
-alpaca.commands();
-await alpaca.run('add_shape', { shape: 'box', size_mm: [20, 20, 20] });
-await alpaca.run('change_settings', { settings: { wall_loops: 3 } });
-await alpaca.run('strengthen', { center_mm: [138, 128, 10], size_mm: 12 });
-await alpaca.run('set_filament', { number: 2, color: '#d22630' });
-await alpaca.run('paint_object', { filament: 2, facing: 'up' });
-await alpaca.run('slice');
-```
 
 ## With your printers
 
-A website can't reach Bambu Studio or your printers. The same app can when it runs on your computer. You need
-[Node.js](https://nodejs.org) 22.18 or newer:
+A website can't reach Bambu Studio or your printers. Your agent's slicer can, because it runs on your computer. So can
+the same app without an agent. You need [Node.js](https://nodejs.org) 22.18 or newer:
 
 ```sh
 git clone https://github.com/alpaca-tools/alpaca-slicer.git
@@ -125,7 +163,7 @@ npm install
 npm start
 ```
 
-**Open in Bambu Studio** then takes the place of the download. For the rest, list your printers in
+**Open in Bambu Studio** then takes the place of the download. For the rest, also with an agent, list your printers in
 `~/.config/alpaca-slicer/printers.json`. The printer's display shows its address and access code in the network
 settings, and its serial number in the device settings.
 
@@ -140,6 +178,9 @@ settings, and its serial number in the device settings.
 }
 ```
 
+- An agent that works in a tab of the website can open the plate in Bambu Studio, but can't reach your printers. For
+  that, save the project, open it at <http://localhost:5296> while your agent is running, and choose **Work in this
+  tab** in the menu. Or let the agent work without a window.
 - The filament menu shows the spools that are loaded, so that one click takes over their material and colour.
 - **Save on a1's SD card** puts the plate on the printer, also in cloud mode. You start it on the display.
 - **Print on a1** starts it right away. For that the printer needs LAN Only and Developer Mode, and its entry

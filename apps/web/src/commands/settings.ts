@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { OptionDef } from '../engine/types.ts';
+import { isHeadless } from '../local/client.ts';
 import { withoutFilament } from '../project/filaments.ts';
 import { app, changeItems, commit, notify } from '../project/store.ts';
 import type { Project } from '../project/types.ts';
@@ -638,7 +639,12 @@ export const savePresetAs = command({
     const c = choiceAt(project, where);
     savePreset({ kind: KINDS[kind], name, parent: c.preset, changes: { ...c.base, ...c.changes } });
     notify(`Saved as “${name}”.`);
-    return { saved: name };
+    return {
+      saved: name,
+      ...(isHeadless
+        ? { note: 'It is only there until this session ends. A saved project keeps its settings.' }
+        : {}),
+    };
   },
 });
 

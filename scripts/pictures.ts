@@ -317,7 +317,7 @@ async function social() {
     const words = document.createElement('div');
     words.style.cssText =
       'position:fixed;left:72px;top:0;height:640px;width:600px;display:grid;align-content:center;gap:26px';
-    words.innerHTML = `<h1 style="margin:0;font-size:92px;line-height:0.98;font-weight:750;font-variation-settings:'CASL' 1;letter-spacing:-0.02em">Alpaca<br>Slicer</h1><p style="margin:0;font-size:31px;line-height:1.4;color:var(--soft)">Drop a 3D file, change <b style="color:var(--ink);font-weight:650;border-bottom:3px solid var(--thread)">what matters</b>, print. All in your browser.</p>`;
+    words.innerHTML = `<h1 style="margin:0;font-size:92px;line-height:0.98;font-weight:750;font-variation-settings:'CASL' 1;letter-spacing:-0.02em">Alpaca<br>Slicer</h1><p style="margin:0;font-size:31px;line-height:1.4;color:var(--soft)">The slicer that is made <b style="color:var(--ink);font-weight:650;border-bottom:3px solid var(--thread)">for agents</b>,<br>and light enough for your browser.</p>`;
     document.querySelector('main')!.append(words);
   });
   await page.waitForTimeout(300);

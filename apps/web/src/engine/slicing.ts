@@ -69,8 +69,8 @@ async function resultOf(run: Run, signal?: AbortSignal): Promise<PlateResult | n
 export async function slicePlate(plate: string, signal?: AbortSignal): Promise<PlateResult> {
   for (;;) {
     if (signal?.aborted) throw new Cancelled();
-    const { project, results, schema, catalog } = app();
-    if (!schema || !catalog) throw new Error('The app is still loading.');
+    const { project, results, schema, catalog, failure } = app();
+    if (!schema || !catalog) throw new Error(failure ?? 'The app is still loading.');
     if (!printed(project, plate).length)
       throw new Error('There is nothing to print on this plate. Open a model first.');
     const key = jobKey(project, plate);

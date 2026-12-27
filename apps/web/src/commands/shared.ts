@@ -23,6 +23,7 @@ export interface Loaded extends State {
 
 export function loaded(): Loaded {
   const s = app();
+  if (s.failure) throw new Error(s.failure);
   if (!s.schema || !s.catalog) throw new Error('The app is still loading. Try again in a moment.');
   return s as Loaded;
 }
