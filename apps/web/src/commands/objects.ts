@@ -39,7 +39,7 @@ import {
   step,
 } from '../project/store.ts';
 import type { Item, Part, Plate, Project, Vec3 } from '../project/types.ts';
-import { describeProject } from './print.ts';
+import { describeProject, plateBy } from './print.ts';
 import { command } from './registry.ts';
 import { describeItem, findItem, loaded, names, objectsInput, targets } from './shared.ts';
 
@@ -569,6 +569,20 @@ export const arrange = command({
   },
 });
 
+command({
+  name: 'arrange_all_plates',
+  title: 'Arrange all plates',
+  description: 'Spreads the objects of all plates over as few as they fit on.',
+  input: z.object({}),
+  effect: 'modifies',
+  agent: false,
+  menu: {
+    label: 'Arrange the objects of all plates',
+    when: () => app().project.plates.length > 1 && app().project.items.length > 0,
+  },
+  run: () => arrange({ all_plates: true }),
+});
+
 export const duplicateObjects = command({
   name: 'duplicate_objects',
   title: 'Duplicate',
@@ -703,6 +717,17 @@ export const showPlate = command({
   },
 });
 
+export const addPlate = command({
+  name: 'add_plate',
+  title: 'Add plate',
+  description: 'Adds an empty plate and shows it.',
+  input: z.object({}),
+  effect: 'modifies',
+  agent: false,
+  menu: { label: 'Add a plate', when: () => app().project.items.length > 0 },
+  run: () => showPlate({ number: app().project.plates.length + 1 }),
+});
+
 export const moveToPlate = command({
   name: 'move_to_plate',
   title: 'Move to plate',
@@ -746,14 +771,28 @@ export const removePlate = command({
     const plate = project.plates[number - 1];
     if (!plate) throw new Error(`There are ${project.plates.length} plates.`);
     if (project.plates.length === 1) throw new Error('The last plate can’t be removed.');
+    const plates = project.plates.filter((p) => p !== plate);
+    // The one that takes its place, not the first one.
+    if (app().plate === plate.id) set({ plate: (plates[number - 1] ?? plates[number - 2]).id });
     commit('Remove plate', {
       ...project,
-      plates: project.plates.filter((p) => p !== plate),
+      plates,
       items: project.items.filter((i) => i.plate !== plate.id),
     });
     notify(`Plate ${number} removed.`, { undo: true });
-    return { plates: app().project.plates.length };
+    return { plates: plates.length };
   },
+});
+
+command({
+  name: 'remove_shown_plate',
+  title: 'Remove plate',
+  description: 'Removes the plate that is shown, with everything on it.',
+  input: z.object({}),
+  effect: 'modifies',
+  agent: false,
+  menu: { label: 'Remove this plate', when: () => app().project.plates.length > 1 },
+  run: () => removePlate({ number: plateBy(undefined).number }),
 });
 
 export const newProject = command({

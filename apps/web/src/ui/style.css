@@ -371,36 +371,16 @@ kbd {
   min-width: 52px;
 }
 
-.plates {
-  display: flex;
-  gap: 4px;
-}
-
-.plates button {
-  min-width: 30px;
-  height: 30px;
-  text-align: center;
-  border-radius: 8px;
-  font-weight: 600;
-  color: var(--soft);
-  background: color-mix(in srgb, var(--sheet) 60%, transparent);
-}
-
-.plates [aria-selected="true"] {
-  color: var(--ink);
-  background: var(--sheet);
-  box-shadow: inset 0 -3px 0 var(--thread);
-}
-
 /* ---- the sentence ---- */
 
 .bottom {
   position: absolute;
   inset: auto 0 0;
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 940px) auto;
   align-items: end;
   justify-content: space-between;
-  gap: 40px;
+  gap: 12px 40px;
   --fade: 70px;
   padding: var(--fade) 28px 26px;
   pointer-events: none;
@@ -418,8 +398,55 @@ kbd {
   pointer-events: auto;
 }
 
-.words {
-  max-width: 940px;
+.plates {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.plates > button {
+  min-width: 30px;
+  max-width: 190px;
+  height: 30px;
+  padding: 0 11px;
+  overflow: hidden;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-radius: 8px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--soft);
+  background: color-mix(in srgb, var(--sheet) 60%, transparent);
+}
+
+.plates > button:hover,
+.plates > [aria-pressed="true"] {
+  color: var(--ink);
+}
+
+.plates > [aria-pressed="true"],
+.plates > .away {
+  background: var(--sheet);
+  box-shadow: inset 0 -3px 0 var(--thread);
+}
+
+/* One piece with the plate that it removes. */
+.plates > [aria-pressed="true"]:has(+ .away) {
+  padding-right: 5px;
+  border-radius: 8px 0 0 8px;
+}
+
+.plates > .away {
+  margin-left: -4px;
+  min-width: 0;
+  padding: 0 10px 0 5px;
+  border-radius: 0 8px 8px 0;
+}
+
+.plates > .plain {
+  background: none;
 }
 
 .sentence,
@@ -1579,7 +1606,7 @@ dd {
   position: absolute;
   right: 34px;
   top: 92px;
-  bottom: max(250px, 28vh);
+  bottom: max(250px, 28vh, var(--words, 0px) + 44px);
   width: 40px;
 }
 
@@ -1684,7 +1711,7 @@ dd {
 .moves {
   position: absolute;
   right: 28px;
-  bottom: max(190px, 22vh);
+  bottom: max(190px, 22vh, var(--words, 0px) - 16px);
   width: 210px;
 }
 
@@ -1831,11 +1858,6 @@ dd {
   .mcp {
     display: none;
   }
-  .plates {
-    position: absolute;
-    right: 12px;
-    top: 58px;
-  }
   .beside .top,
   .beside .bottom {
     right: 0;
@@ -1882,9 +1904,13 @@ dd {
       -10px 0 8px -4px var(--sheet),
       4px 0 0 var(--sheet);
   }
+  .plates > button {
+    padding-inline: 9px;
+  }
   .bottom {
-    flex-direction: column;
+    grid-template-columns: minmax(0, 1fr);
     align-items: stretch;
+    justify-content: stretch;
     gap: 14px;
     --fade: 50px;
     padding: var(--fade) 16px 18px;
@@ -1907,7 +1933,7 @@ dd {
   }
   .layers {
     right: 14px;
-    bottom: 46vh;
+    bottom: max(46vh, var(--words, 0px) + 10px);
   }
   .moves {
     display: none;

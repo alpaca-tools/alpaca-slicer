@@ -6,6 +6,7 @@ import {
   difference,
   house,
   open,
+  plate,
   run,
   sliced,
   start,
@@ -251,6 +252,97 @@ test('makes a spot stronger with a click', async ({ page }) => {
   await expect(page.getByRole('button', { name: '2 strong spots' })).toBeVisible();
   const strong = await run(page, 'slice');
   expect(strong.filament_g).toBeGreaterThan(plain.filament_g * 1.03);
+});
+
+test('makes what is around a hole stronger with a click into it', async ({ page }) => {
+  await start(page);
+  await open(page, plate());
+  const plain = await run(page, 'slice');
+  await still(page);
+  await page.keyboard.press('s');
+  const spot = async () => {
+    const [, ...spots] = (await run(page, 'get_project')).plates[0].objects[0].parts;
+    return spots.map((s: { center_mm: number[]; size_mm: number[] }) => [
+      s.center_mm,
+      s.size_mm[0],
+    ]);
+  };
+
+  // The wall of the bore is seen from here, and the bed from above.
+  await page.mouse.click(640, 262);
+  await expect.poll(spot).toEqual([[[128, 128, 4], 20]]);
+  expect((await run(page, 'slice')).filament_g).toBeGreaterThan(plain.filament_g * 1.1);
+  await run(page, 'undo');
+  await page.keyboard.press('1');
+  await still(page);
+  await page.mouse.click(640, 300);
+  await expect.poll(spot).toEqual([[[128, 128, 4], 20]]);
+
+  // It can be moved away from there and back.
+  const number = page.getByRole('button', { name: 'Strong spot 1' });
+  const drag = async (x: number, y: number) => {
+    const { x: left, y: top, width, height } = (await number.boundingBox())!;
+    const [from, to] = [left + width / 2, top + height / 2];
+    await page.mouse.move(from, to);
+    await page.mouse.down();
+    await page.mouse.move(from + x, to + y, { steps: 5 });
+    await page.mouse.up();
+  };
+  await drag(120, 60);
+  await expect.poll(async () => (await spot())[0][0][0]).toBeGreaterThan(136);
+  await drag(-110, -70);
+  await expect.poll(spot).toEqual([[[128, 128, 4], 20]]);
+});
+
+test('puts objects on one plate, or on several', async ({ page }) => {
+  await start(page);
+  const plates = page.getByRole('group', { name: 'Plates' });
+  const tab = (number: number) =>
+    plates.getByRole('button', { name: `Plate ${number}`, exact: true });
+  const moveTo = async (name: string) => {
+    await page.getByRole('button', { name: '…' }).click();
+    await page.getByRole('dialog').getByRole('button', { name, exact: true }).click();
+  };
+  const onThem = async (): Promise<string[][]> =>
+    (await run(page, 'get_project')).plates.map((p: { objects: { name: string }[] }) =>
+      p.objects.map((o) => o.name),
+    );
+  await expect(plates).toBeHidden();
+  await open(page, cube());
+  await open(page, table(), 'Add file');
+  await expect.poll(onThem).toEqual([['cube', 'table']]);
+
+  // One of them goes to a plate of its own, which is sliced and saved by itself.
+  await moveTo('New plate');
+  await expect.poll(onThem).toEqual([['cube'], ['table']]);
+  await expect(tab(2)).toHaveAttribute('aria-pressed', 'true');
+  await sliced(page);
+  const save = page.getByRole('button', { name: 'Save for printer' });
+  for (const number of [2, 1]) {
+    await tab(number).click();
+    const download = page.waitForEvent('download');
+    await save.click();
+    expect((await download).suggestedFilename()).toBe(`cube-plate-${number}.gcode.3mf`);
+  }
+
+  // An empty one takes the next file.
+  await plates.getByRole('button', { name: 'Add a plate' }).click();
+  await open(page, house());
+  await expect.poll(onThem).toEqual([['cube'], ['table'], ['house']]);
+  await plates.getByRole('button', { name: 'Remove Plate 3' }).click();
+  await expect.poll(onThem).toEqual([['cube'], ['table']]);
+  await expect(tab(2)).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect.poll(onThem).toEqual([['cube'], ['table'], ['house']]);
+
+  // Back together, without one on top of the other.
+  await tab(2).click();
+  await page.keyboard.press('ControlOrMeta+a');
+  await moveTo('Plate 1');
+  await expect.poll(onThem).toEqual([['cube', 'table'], [], ['house']]);
+  await plates.getByRole('button', { name: 'Arrange' }).click();
+  await sliced(page);
+  await expect(page.getByRole('alert')).toBeHidden();
 });
 
 test('takes along what is in an object when it moves or grows', async ({ page }) => {

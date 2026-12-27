@@ -13,8 +13,8 @@ import {
   isSpot,
   LEAST_FILL,
   middleBelow,
+  type Place,
   spotsOf,
-  thicknessAt,
   usualSize,
 } from '../project/spots.ts';
 import { app, itemsOn, notify, set } from '../project/store.ts';
@@ -46,6 +46,10 @@ export function nextSize(item: Item): number {
   return like ? acrossOf(item, like) : usualSize(item);
 }
 
+/** The same for one that is made at a place: around a hole it reaches as far again as the hole is wide. */
+export const sizeAt = (item: Item, { hole = 0 }: Place): number =>
+  Math.max(nextSize(item), Math.round(hole * 2));
+
 /** The size of a spot that goes so far across, in the shape that it has. */
 const sized = (item: Item, spot: Part, across: number): Vec3 =>
   frameOf(item, spot).size.map((v) => (v * across) / acrossOf(item, spot)) as Vec3;
@@ -65,7 +69,9 @@ export const strengthen = command({
       ),
     center_mm: point
       .optional()
-      .describe('The middle [x, y, z] of the ball: a point in the object or on its surface'),
+      .describe(
+        'The middle [x, y, z] of the ball: a point in the object, on its surface, or in a hole to strengthen what is around it',
+      ),
     size_mm: z
       .number()
       .min(1)
@@ -116,12 +122,14 @@ export const strengthen = command({
         paint: {},
       };
     }
-    const far = center ? distanceTo(item, center) : 0;
-    if (far > acrossOf(item, part) / 2) {
+    // One in a hole may also be too small to reach what is around it.
+    const middle = center ?? (size_mm ? frameOf(item, part).center : null);
+    const far = middle ? distanceTo(item, middle) : 0;
+    if (middle && far > acrossOf(item, part) / 2) {
       const { min, max } = itemBox(item);
       const text = (p: Vec3) => `[${p.map((v) => round(v, 1)).join(', ')}]`;
       throw new Error(
-        `Nothing of “${item.name}” is in there: it is ${round(far, 1)} mm away from ${text(center!)}. It reaches from ${text(min)} to ${text(max)}.`,
+        `Nothing of “${item.name}” is in there: it is ${round(far, 1)} mm away from ${text(middle)}. It reaches from ${text(min)} to ${text(max)}.`,
       );
     }
     const now = keep(
@@ -145,21 +153,24 @@ export const strengthen = command({
   },
 });
 
-/** A click on the surface, which looks `out` there. */
-export function strengthenAt(item: Item, at: Vec3, out: Vec3) {
-  const full = isFull(thicknessAt(item, at, out), out, configFor(item));
+/** A click on the surface, or into a hole. */
+export function strengthenAt(item: Item, place: Place) {
+  const size = sizeAt(item, place);
+  const full = [place, place.wall].some((p) => p && isFull(p.thick, p.out, configFor(item)));
   act(
-    strengthen({ object: item.id, center_mm: middleBelow(item, at, out, nextSize(item)) }).then(
-      () => {
-        if (full) notify('It’s solid here already. Only more material would make it stronger.');
-      },
-    ),
+    strengthen({
+      object: item.id,
+      center_mm: middleBelow(place, size),
+      ...(size > nextSize(item) ? { size_mm: size } : {}),
+    }).then(() => {
+      if (full) notify('It’s solid here already. Only more material would make it stronger.');
+    }),
   );
 }
 
 /** Along the surface, for dragging. */
-export function moveSpot(item: Item, spot: Part, at: Vec3, out: Vec3, merge: string) {
-  const center = middleBelow(item, at, out, acrossOf(item, spot));
+export function moveSpot(item: Item, spot: Part, place: Place, merge: string) {
+  const center = middleBelow(place, acrossOf(item, spot));
   act(placePart({ object: item.id, part: spot.id, center, merge }));
 }
 

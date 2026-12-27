@@ -6,7 +6,6 @@ import {
   duplicateObjects,
   layFlat,
   mirrorObjects,
-  moveToPlate,
   orientObjects,
   placeObject,
   rotateObjects,
@@ -29,6 +28,7 @@ import { CutBar } from './CutBar.tsx';
 import { OwnSettings, ownCount } from './OwnSettings.tsx';
 import { PaintBar } from './PaintBar.tsx';
 import { Filaments, PartBar, PartList } from './PartBar.tsx';
+import { MoveTo } from './Plates.tsx';
 import { SpotBar } from './SpotBar.tsx';
 
 const AXES = ['x', 'y', 'z'] as const;
@@ -176,7 +176,7 @@ export function ObjectTools() {
   if (one && tool === 'strengthen') return <SpotBar item={one} />;
   const part = one?.parts.find((p) => p.id === chosen);
   if (one && part) return <PartBar item={one} part={part} />;
-  const { filaments, plates } = project;
+  const { filaments } = project;
   const size = one && sizeOf(itemBox(one)).map((v) => v.toFixed(v < 10 ? 1 : 0));
   const spots = one ? spotsOf(one).length : 0;
   return (
@@ -277,6 +277,7 @@ export function ObjectTools() {
                 )}
               </>
             )}
+            <MoveTo items={items} close={close} />
             <div className="options">
               {!one && (
                 <button type="button" onClick={() => act(mergeObjects({}).then(close))}>
@@ -307,25 +308,6 @@ export function ObjectTools() {
                 onClick={() => act(setPrintable({ printable: !items[0].printable }).then(close))}
               >
                 <span>{items[0].printable ? 'Leave out of the print' : 'Print it again'}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  act(
-                    moveToPlate({
-                      number:
-                        plates.length === 1
-                          ? 2
-                          : ((plates.findIndex((p) => p.id === items[0].plate) + 1) %
-                              plates.length) +
-                            1,
-                    }).then(close),
-                  )
-                }
-              >
-                <span>
-                  {plates.length === 1 ? 'Move to a new plate' : 'Move to the next plate'}
-                </span>
               </button>
             </div>
             {one && (

@@ -52,8 +52,11 @@ works offline.
   and the settings of their designer.
 - Prints on Bambu Lab printers. The profiles are the ones OrcaSlicer comes with.
 - Moves, turns, scales and arranges models, lays them on a face, or finds the side that prints best.
+- Puts several objects on one plate, or on several plates in one project. Each plate is sliced and saved by
+  itself.
 - Makes a spot stronger with a click, where a print would break or a screw goes in. It is filled there, and
-  nothing of it shows on the outside. Every spot can be moved and changed by itself.
+  nothing of it shows on the outside. A click into a hole fills what is around it. Every spot can be moved and
+  changed by itself.
 - Lets the layers follow the shape: thin where a surface slopes, thick where walls are upright. The model shows
   in colour how thick they get.
 - Paints models in several colours, or goes on in another one from a layer up. The time and the filament that

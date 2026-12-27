@@ -151,8 +151,8 @@ export class Viewer {
   /** Space the text at the bottom takes, so that the print is centred in what is left. */
   private inset = 0;
   private side = 0;
-  /** The view is still as the app framed it, so it may be framed again when the space changes. */
-  private framed: THREE.Vector3 | null = null;
+  /** What the app has framed, until someone turns the view. It is framed again when the space changes. */
+  private framed: { ids: string[]; way: THREE.Vector3 } | null = null;
   /** Milliseconds between the last frames, for measurements. */
   readonly frames: number[] = [];
 
@@ -379,7 +379,11 @@ export class Viewer {
     this.inset = bottom;
     this.side = side;
     this.resize();
-    if (this.framed) this.aim(this.focus(), this.framed, true);
+    if (!this.framed) return;
+    const { ids, way } = this.framed;
+    const here = itemsOn(app().project, app().plate);
+    const left = here.filter((i) => ids.includes(i.id));
+    this.aim(left.length ? left : here, way, true);
   }
 
   private resize() {
@@ -436,9 +440,19 @@ export class Viewer {
       s.mode === 'prepare' ? (s.towers[s.plate] ?? null) : null,
       s.project.filaments.map((f) => f.color),
     );
-    if (opened) this.lookAt();
-    else if (before && s.plate !== before.plate) this.lookAt();
+    if (opened || (before && s.plate !== before.plate))
+      this.aim(itemsOn(s.project, s.plate), this.facing(), true);
+    else if (before && s.project !== before.project) this.lookAtNew(s, before);
     this.invalidate();
+  }
+
+  /** Brings everything on the plate into view with what is new, unless someone sees that already. */
+  private lookAtNew(s: State, before: State) {
+    const known = new Set(before.project.items.map((i) => i.id));
+    const here = itemsOn(s.project, s.plate);
+    const fresh = here.filter((i) => !known.has(i.id));
+    if (fresh.length && (this.framed || !this.shows(this.around(fresh))))
+      this.aim(here, this.facing(), true);
   }
 
   private syncModels(s: State) {
@@ -726,21 +740,24 @@ export class Viewer {
   // ---- the camera ----
 
   view(name: View, animate = true) {
-    const box = this.focus();
-    this.aim(box, new THREE.Vector3(...DIRECTIONS[name]).normalize(), animate);
+    this.aim(this.focus(), new THREE.Vector3(...DIRECTIONS[name]).normalize(), animate);
   }
 
   /** Brings the selection, or everything on the plate, into view. */
   lookAt() {
-    const way = this.camera.position.clone().sub(this.controls.target).normalize();
-    this.aim(this.focus(), way, true);
+    this.aim(this.focus(), this.facing(), true);
   }
 
-  private focus(): THREE.Box3 {
+  private focus(): Item[] {
     const s = app();
     const here = itemsOn(s.project, s.plate);
     const picked = here.filter((i) => s.selection.includes(i.id));
-    return this.around(picked.length ? picked : here);
+    return picked.length ? picked : here;
+  }
+
+  /** The way from what the camera looks at to the camera, also when it is still on its way there. */
+  private facing(): THREE.Vector3 {
+    return this.framed?.way ?? this.camera.position.clone().sub(this.controls.target).normalize();
   }
 
   /** The box around some objects, or the empty plate. */
@@ -788,9 +805,30 @@ export class Viewer {
     return distance;
   }
 
-  private aim(box: THREE.Box3, way: THREE.Vector3, animate: boolean) {
+  /** Whether all of a box is in the part of the view that text and panels leave free. */
+  private shows(box: THREE.Box3): boolean {
+    const camera = this.camera.clone();
+    if (this.flight) {
+      camera.position.copy(this.flight.to);
+      camera.lookAt(this.flight.look);
+    }
+    camera.updateMatrixWorld();
+    const { up, across } = this.room();
+    for (let corner = 0; corner < 8; corner++) {
+      const { x, y, z } = new THREE.Vector3(
+        corner & 1 ? box.max.x : box.min.x,
+        corner & 2 ? box.max.y : box.min.y,
+        corner & 4 ? box.max.z : box.min.z,
+      ).project(camera);
+      if (x < -1 || x > 2 * across - 1 || y > 1 || y < 1 - 2 * up || z > 1) return false;
+    }
+    return true;
+  }
+
+  private aim(items: Item[], way: THREE.Vector3, animate: boolean) {
+    const box = this.around(items);
     const center = box.getCenter(new THREE.Vector3());
-    this.framed = way.clone();
+    this.framed = { ids: items.map((i) => i.id), way: way.clone() };
     const to = center.clone().addScaledVector(way, this.distanceFor(box, way));
     if (!animate || calm.matches) {
       this.camera.position.copy(to);
@@ -874,6 +912,12 @@ export class Viewer {
     this.aimRay(e);
     return this.ray.intersectObject(this.models, true);
   }
+
+  /** The line of sight through a point on the screen. */
+  rayAt = (e: { clientX: number; clientY: number }): THREE.Ray => {
+    this.aimRay(e);
+    return this.ray.ray;
+  };
 
   /** The parts under the pointer, the nearest first: which point, and where its surface faces there. */
   hitsAt = (e: { clientX: number; clientY: number }): Hit[] =>

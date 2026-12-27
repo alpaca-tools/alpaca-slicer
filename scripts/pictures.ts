@@ -277,7 +277,7 @@ async function stills() {
   await page.keyboard.press('s');
   for (const [x, y] of [
     [735, 530],
-    [842, 278],
+    [837, 262],
   ]) {
     await page.mouse.click(x, y);
     await page.waitForTimeout(200);
