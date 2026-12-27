@@ -2,6 +2,8 @@
  * Serves the app on this computer and gives it what a website can't have: Bambu Studio and the
  * printers. Nobody else may use that, so every request has to prove where it comes from:
  *
+ *   - It only answers to programs of the user who runs it. Others on the same computer reach the port,
+ *     too, and could say that they are the page.
  *   - It only listens on this computer, and only answers to the name “localhost”. A website whose
  *     name points here gets nothing.
  *   - The page gets a password. No other website can read it, or send it along without the browser
@@ -11,6 +13,7 @@
 import { createReadStream } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import type { Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { basename, extname, join, normalize, sep } from 'node:path';
 import { agentRoutes, type Doors } from './agent-routes.ts';
@@ -20,6 +23,7 @@ import { Refusal } from './refusal.ts';
 import type { Kept, Shelf } from './shelf.ts';
 import type { Studio } from './studio.ts';
 import type { Setup, Start, Status } from './types.ts';
+import { isOwn } from './whose.ts';
 
 export interface World {
   /** The built app. Null for what the website has, so that it is never an old one. */
@@ -104,19 +108,30 @@ function jobOf(body: Buffer): Start {
   };
 }
 
-export function createApp(world: World, doors: Doors): Server {
+export function createApp(world: World, doors: Doors, own = isOwn): Server {
   const { token, site } = doors;
   /** Bambu Studio reads a file when it has the time for it, so each keeps a folder of its own. */
   let folder: Promise<string> | null = null;
   let files = 0;
   /** The printer that is getting a file. */
   let saving = '';
+  /** Whether a connection is the user's. It carries many requests, and stays whose it is. */
+  const known = new WeakMap<Socket, Promise<boolean>>();
 
   const printer = (name: string): Printer => {
     const p = world.printers().find((q) => q.name === name);
     if (!p) throw new Refusal(404, `There is no printer “${name}”.`);
     return p;
   };
+
+  async function guardUser({ socket }: IncomingMessage) {
+    const answer = known.get(socket) ?? own(socket);
+    known.set(socket, answer);
+    // When the system didn't say, it gets asked again.
+    answer.catch(() => known.delete(socket));
+    if (!(await answer))
+      throw new Refusal(403, 'This server only works for the user who has started it.');
+  }
 
   function guard(req: IncomingMessage) {
     const host = req.headers.host ?? '';
@@ -207,6 +222,9 @@ export function createApp(world: World, doors: Doors): Server {
             409,
             `“${p.name}” only takes jobs from Bambu Lab’s own programs. Developer Mode changes that; its display has it next to LAN mode.`,
           );
+        // The page asks its user. Where it has none, the agent's program has asked, and then calls this.
+        if (world.headless && !doors.agents.isRunning('print_confirmed'))
+          throw new Refusal(403, 'A print only starts when the user has said yes.');
         await world.start(p, { file: plateName(file), slots, levelling, timelapse });
         return json({ ok: true });
       }
@@ -317,6 +335,7 @@ export function createApp(world: World, doors: Doors): Server {
 
   const server = createServer(async (req, res) => {
     try {
+      await guardUser(req);
       const home = guard(req);
       // Put together like this, a path that starts with “//” can't name another host.
       const url = new URL(`${home}${req.url}`);

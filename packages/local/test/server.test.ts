@@ -12,6 +12,7 @@ import type { AddressInfo, Server } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Agents } from '../src/agents.ts';
 import type { Printer } from '../src/printers.ts';
 import { createApp, plateName, type World } from '../src/server.ts';
 import { KEY, testDoors } from './doors.ts';
@@ -181,6 +182,32 @@ describe('who may use it', () => {
     expect(text).not.toContain(token);
   });
 
+  it('turns other users of the computer away, whatever they say', async () => {
+    const own = vi.fn(async () => false);
+    const theirs = createApp(world, testDoors(), own);
+    await new Promise<void>((resolve) => theirs.listen(0, '127.0.0.1', resolve));
+    ({ port } = theirs.address() as AddressInfo);
+    const { site } = testDoors();
+    // Where the system doesn't say, it is nobody's. The next request asks again.
+    own.mockRejectedValueOnce(new Error('no lsof'));
+    expect((await ask('/', { token: null })).status).toBe(500);
+    const claims: Ask[] = [{}, { token: null }, { token: null, headers: { origin: site } }];
+    for (const claim of claims) {
+      for (const path of ['/', '/app.js', '/api/setup', '/api/agent/hello/a-question']) {
+        const { status, text, headers } = await ask(path, claim);
+        expect([status, headers['access-control-allow-origin']], path).toEqual([403, undefined]);
+        expect(text).not.toContain(token);
+        expect(text).not.toContain('proof');
+      }
+      const job = JSON.stringify({ file: 'a.gcode.3mf', slots: [0] });
+      for (const path of ['printers/lan/start', 'printers/lan/card?name=a.gcode.3mf', 'agent/page'])
+        expect((await post(`/api/${path}`, job, claim)).status, path).toBe(403);
+    }
+    expect(world.save).not.toHaveBeenCalled();
+    expect(world.start).not.toHaveBeenCalled();
+    theirs.close();
+  });
+
   it('lets no address name another host', async () => {
     const elsewhere = { headers: { origin: 'http://evil.example' } };
     for (const path of ['//evil.example/api/setup', '//evil.example/api/agent/hello/a-question'])
@@ -323,5 +350,37 @@ describe('what it does', () => {
     expect(world.start).not.toHaveBeenCalled();
     expect((await start('lan')).status).toBe(200);
     expect(world.start).toHaveBeenCalledWith(list[1], job);
+  });
+
+  it('starts none without a window, unless the user has said yes to an agent’s program', async () => {
+    const agents = new Agents({ show: () => undefined, headless: true });
+    const unseen = createApp({ ...world, headless: true }, testDoors({ agents }));
+    await new Promise<void>((resolve) => unseen.listen(0, '127.0.0.1', resolve));
+    ({ port } = unseen.address() as AddressInfo);
+    const start = () =>
+      post('/api/printers/lan/start', JSON.stringify({ file: 'a.gcode.3mf', slots: [0] }));
+    const calls: any[] = [];
+    agents.join({
+      id: 'the-page',
+      address: '',
+      site: false,
+      tell: (order: any) => order.call && calls.push(order.call),
+    });
+    /** What the server says to a start while an agent has called this. */
+    const during = async (name: string) => {
+      const done = agents.call({ name, input: {} });
+      await vi.waitFor(() => expect(calls.at(-1)?.name).toBe(name));
+      const { status } = await start();
+      agents.answer(calls.at(-1).id, { result: {} });
+      await done;
+      return status;
+    };
+    expect((await start()).text).toMatch(/said yes/);
+    expect(await during('save_to_printer')).toBe(403);
+    expect(world.start).not.toHaveBeenCalled();
+    expect(await during('print_confirmed')).toBe(200);
+    expect((await start()).status).toBe(403);
+    expect(world.start).toHaveBeenCalledTimes(1);
+    unseen.close();
   });
 });
