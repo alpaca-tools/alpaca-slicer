@@ -72,7 +72,7 @@ export const strengthen = command({
       .max(1000)
       .optional()
       .describe(
-        'How far it goes across, for a screw as far as it goes in. Leave out for what suits the object',
+        'How far it goes across, for a screw as far as it goes in. Left out, a new spot is as large as the chosen or the last one, and the first gets a size that suits the object',
       ),
     infill_percent: z
       .number()
@@ -80,7 +80,7 @@ export const strengthen = command({
       .max(100)
       .optional()
       .describe(
-        'How much of it is filled. 100, the usual one, makes it solid; 50 saves filament and time where a spot is large',
+        'How much of it is filled. 100 makes it solid; 50 saves filament and time where a spot is large. Left out, a new spot takes it from the chosen or the last one, and the first is solid',
       ),
   }),
   effect: 'modifies',

@@ -165,8 +165,8 @@ export function jobKey(project: Project, plate: string): string {
       })),
     }));
     const mixed = !!project.mixedTemperatures;
-    const { adaptive } = project;
-    const rest = [p?.events, p?.tower, mixed, adaptive];
+    const { adaptive, purge } = project;
+    const rest = [p?.events, p?.tower, mixed, adaptive, purge];
     key = JSON.stringify([printer, process, filaments, bedType, ...rest, items]);
     known.set(plate, key);
   }

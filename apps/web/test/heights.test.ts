@@ -83,6 +83,8 @@ describe.skipIf(!existsSync(join(pub, 'engine/schema.json')))('variable layer he
     expect(jobKey(app().project, 'p1')).not.toBe(even);
     await varyLayerHeight({ on: false });
     expect(jobKey(app().project, 'p1')).toBe(even);
+    const purge = { factor: 0.5, volumes: {} };
+    expect(jobKey({ ...app().project, purge }, 'p1')).not.toBe(even);
     step(true);
     expect(app().project.adaptive).toBe(0.5);
     step(true);

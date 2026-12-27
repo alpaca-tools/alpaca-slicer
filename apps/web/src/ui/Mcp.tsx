@@ -6,7 +6,7 @@ import { connectAgents, disconnectAgents, workHere } from '../agent/bridge.ts';
 import { act, command } from '../commands/registry.ts';
 import { isLocal } from '../local/client.ts';
 import { useApp } from '../project/store.ts';
-import { Options, Pop, touch } from './bits.tsx';
+import { Options, Pop, Switch, touch } from './bits.tsx';
 
 command({
   name: 'add_mcp',
@@ -25,9 +25,17 @@ const closed =
   /^(?!.*(chrom|crios|android)).*safari/i.test(navigator.userAgent);
 
 const NAME = 'alpaca-slicer';
-const START = { command: 'npx', args: ['-y', `${SITE}/${NAME}.tgz`] };
-const LINE = [START.command, ...START.args].join(' ');
 const json = JSON.stringify;
+
+/** How programs start the one that brings them here, or that has a slicer of its own in the background. */
+const startOf = (unseen: boolean) => ({
+  command: 'npx',
+  args: ['-y', `${SITE}/${NAME}.tgz`, ...(unseen ? ['--headless'] : [])],
+});
+const lineOf = (unseen: boolean) => {
+  const { command, args } = startOf(unseen);
+  return [command, ...args].join(' ');
+};
 
 function Copy({ text, label = 'Copy' }: { text: string; label?: string }) {
   const [done, setDone] = useState(false);
@@ -48,7 +56,7 @@ interface Program {
   label: string;
   /** In a sentence. */
   name: string;
-  how: ReactNode;
+  how(unseen: boolean): ReactNode;
   /** From when on this page can find it. */
   found: string;
 }
@@ -58,12 +66,15 @@ const PROGRAMS: Program[] = [
     id: 'claude',
     label: 'Claude',
     name: 'Claude',
-    how: (
+    how: (unseen) => (
       <>
         <a className="soft" href={`${SITE}/${NAME}.mcpb`} download>
           Download the extension
         </a>
-        <p className="hint">Open it with the Claude app and choose Install.</p>
+        <p className="hint">
+          Open it with the Claude app and choose Install
+          {unseen ? ', then switch on “Work without a window”.' : '.'}
+        </p>
       </>
     ),
     found: 'It’s there as soon as the extension is installed and Claude is open.',
@@ -72,12 +83,12 @@ const PROGRAMS: Program[] = [
     id: 'claude-code',
     label: 'Claude Code',
     name: 'Claude Code',
-    how: (
+    how: (unseen) => (
       <>
         <code>
-          claude mcp add -s user {NAME} -- {LINE}
+          claude mcp add -s user {NAME} -- {lineOf(unseen)}
         </code>
-        <Copy text={`claude mcp add -s user ${NAME} -- ${LINE}`} />
+        <Copy text={`claude mcp add -s user ${NAME} -- ${lineOf(unseen)}`} />
         <p className="hint">Run it in a terminal. It needs Node.js.</p>
       </>
     ),
@@ -87,11 +98,11 @@ const PROGRAMS: Program[] = [
     id: 'cursor',
     label: 'Grok Build',
     name: 'Grok Build',
-    how: (
+    how: (unseen) => (
       <>
         <a
           className="soft"
-          href={`cursor://anysphere.cursor-deeplink/mcp/install?name=${NAME}&config=${encodeURIComponent(btoa(json(START)))}`}
+          href={`cursor://anysphere.cursor-deeplink/mcp/install?name=${NAME}&config=${encodeURIComponent(btoa(json(startOf(unseen))))}`}
         >
           Add to Grok Build (was Cursor)
         </a>
@@ -104,11 +115,11 @@ const PROGRAMS: Program[] = [
     id: 'vscode',
     label: 'VS Code',
     name: 'VS Code',
-    how: (
+    how: (unseen) => (
       <>
         <a
           className="soft"
-          href={`vscode:mcp/install?${encodeURIComponent(json({ name: NAME, ...START }))}`}
+          href={`vscode:mcp/install?${encodeURIComponent(json({ name: NAME, ...startOf(unseen) }))}`}
         >
           Add to VS Code
         </a>
@@ -121,12 +132,15 @@ const PROGRAMS: Program[] = [
     id: 'other',
     label: 'Others',
     name: 'your agent',
-    how: (
+    how: (unseen) => (
       <>
-        <code>{LINE}</code>
+        <code>{lineOf(unseen)}</code>
         <div className="grid2">
-          <Copy text={LINE} />
-          <Copy text={json({ mcpServers: { [NAME]: START } }, null, 2)} label="Copy as JSON" />
+          <Copy text={lineOf(unseen)} />
+          <Copy
+            text={json({ mcpServers: { [NAME]: startOf(unseen) } }, null, 2)}
+            label="Copy as JSON"
+          />
         </div>
         <p className="hint">Add it as a local server (stdio). It needs Node.js.</p>
       </>
@@ -164,9 +178,10 @@ function Connect({ name, found }: Program) {
 /** What to do in the program, and then here. */
 function Programs({ another }: { another?: boolean }) {
   const [id, setId] = useState(last);
+  const [unseen, setUnseen] = useState(false);
   const program = PROGRAMS.find((p) => p.id === id)!;
   const { name, how } = program;
-  const alone = another || isLocal || closed;
+  const alone = another || isLocal || closed || unseen;
   return (
     <>
       {!another && <h2>Let {name} slice for you</h2>}
@@ -181,13 +196,20 @@ function Programs({ another }: { another?: boolean }) {
         }}
       />
       <ol className={alone ? 'steps one' : 'steps'}>
-        <li>{how}</li>
+        <li>{how(unseen)}</li>
         {!alone && (
           <li>
             <Connect {...program} />
           </li>
         )}
       </ol>
+      <Switch label="Without a window" on={unseen} onChange={setUnseen} />
+      {unseen && (
+        <p className="hint">
+          It works in the background, and shows you the plate in the conversation where the program
+          can do that. This needs Chrome, Edge, Brave or Chromium on your computer.
+        </p>
+      )}
       {!another && (
         <>
           <p>Then ask it: “Open the newest model in my downloads and slice it.”</p>

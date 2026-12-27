@@ -149,7 +149,7 @@ export const openModel = command({
       response = await fetch(url, { signal });
     } catch {
       throw new Error(
-        'That address can’t be read from here. Its server may not allow other sites to download from it; save the file and drop it on the page instead.',
+        'That address can’t be read from here. Its server may not allow other sites to download from it; save the file and open that instead.',
       );
     }
     if (!response.ok) throw new Error(`The server answered with ${response.status}.`);

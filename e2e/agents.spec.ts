@@ -9,7 +9,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { expect, type Page } from '@playwright/test';
 import { strFromU8, unzipSync } from 'fflate';
 import { PORT } from '../packages/local/src/site.ts';
-import { test as base, cube, open, run, sliced, start } from './helpers.ts';
+import { test as base, cube, open, sliced, start } from './helpers.ts';
 
 const PACKED = join(import.meta.dirname, '../node_modules/.cache/alpaca-mcp/server/index.js');
 
@@ -54,6 +54,8 @@ const test = base.extend<{ desk: Desk }>({
             ALPACA_HOME: join(folder, 'home'),
             ALPACA_SITE: site,
             BROWSER: 'none',
+            // Also where there is no screen.
+            ALPACA_HEADLESS: '0',
           },
         }),
       );
@@ -106,6 +108,10 @@ test('tells how to add the slicer to Claude and other programs', async ({ page, 
   expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(
     /^claude mcp add -s user alpaca-slicer -- npx -y https:\/\/[\w.]+\/alpaca-slicer\.tgz$/,
   );
+  await menu.getByRole('switch', { name: 'Without a window' }).click();
+  await expect(menu.getByText(/alpaca-slicer\.tgz --headless$/)).toBeVisible();
+  await expect(menu.getByRole('button', { name: 'Connect this tab' })).toHaveCount(0);
+  await menu.getByRole('switch', { name: 'Without a window' }).click();
   await menu.getByRole('radio', { name: 'VS Code' }).click();
   const link = await menu.getByRole('link').getAttribute('href');
   expect(JSON.parse(decodeURIComponent(link!.split('?')[1]))).toMatchObject({
@@ -243,7 +249,7 @@ test('an open page goes on when the website has got a new version', async ({
   const page = await context.newPage();
   await page.goto(`http://localhost:${desk.port}/`);
   await page.waitForFunction(() =>
-    ['pictures', 'parse.worker'].every((name) =>
+    ['pictures', 'parse.worker', 'worker'].every((name) =>
       performance.getEntriesByType('resource').some((r) => r.name.includes(`/${name}-`)),
     ),
   );
@@ -255,11 +261,13 @@ test('an open page goes on when the website has got a new version', async ({
   const another = page.waitForEvent('worker', (w) => w.url().includes('/worker-'));
   const steps = [{ command: 'duplicate_objects', input: { copies: 8 } }, { command: 'slice' }];
   const slicing = claude.use('run_commands', { steps });
+  // In one go, for the slicing may be over by the time another message arrives.
   await page.waitForFunction(() => {
     const button = document.querySelector<HTMLElement>('.actions .primary');
-    return /^[1-9]\d?%$/.test(button?.style.getPropertyValue('--done') ?? '');
+    if (!/^[1-9]\d?%$/.test(button?.style.getPropertyValue('--done') ?? '')) return false;
+    (window as any).alpaca.run('change_settings', { settings: { wall_loops: 6 } });
+    return true;
   });
-  await run(page, 'change_settings', { settings: { wall_loops: 6 } });
   await another;
   expect((await slicing).results[1].result.layers).toBe(100);
   const { path } = await claude.use('save_file', { format: 'gcode.3mf', folder: desk.folder });

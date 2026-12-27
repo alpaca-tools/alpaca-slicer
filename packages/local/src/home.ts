@@ -54,3 +54,10 @@ export function openHome(folder = HOME): Home {
 /** A password for one purpose, from which nobody learns the key. */
 export const derive = (key: string, purpose: string) =>
   createHmac('sha256', key).update(purpose).digest('base64url');
+
+/** For a program that shares its page with no other one, and leaves nothing behind. */
+export const ownHome = (): Home => ({
+  key: randomBytes(24).toString('base64url'),
+  onSite: () => false,
+  setOnSite() {},
+});

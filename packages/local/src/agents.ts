@@ -59,8 +59,10 @@ export interface Way {
 }
 
 export interface Surroundings {
-  /** Opens a page in the browser. */
-  show(): void;
+  /** Opens a page in the browser. When that says something, it is why there won't be one. */
+  show(): Promise<string> | undefined;
+  /** Pages open where the user doesn't see them. */
+  headless?: boolean;
   /** For so long a page that is already open may take to find this program. */
   patience?(): number;
   /** A page has come. */
@@ -68,6 +70,26 @@ export interface Surroundings {
   /** The page that was opened hasn't come. */
   missed?(): void;
 }
+
+/** What went wrong, for an agent whose user has the page before them, or doesn't. */
+const WORDS = {
+  seen: {
+    left: 'The page was closed or reloaded meanwhile. Look at the project before you go on.',
+    another:
+      'The tab you worked in was closed, or the user has moved on to another one. That one has a project of its own: look at it with get_project, then go on.',
+    asleep:
+      'The slicer’s tab doesn’t answer. The browser may have put it to sleep. Ask the user to look at it, then try again.',
+    missing:
+      'The slicer was opened in the user’s browser, but it doesn’t answer. If the browser asks whether the page may reach apps on this device, the user has to allow it. Then try again. On a computer without a screen, this program needs --headless.',
+  },
+  unseen: {
+    left: 'The slicer has ended meanwhile, and its project with it. The next call starts a new one with an empty plate.',
+    another:
+      'The slicer had ended, and its project is gone. A new one is there, with an empty plate: look at it with get_project, then open the model again.',
+    asleep: 'The slicer doesn’t answer. Try again in a moment.',
+    missing: 'The slicer was started, but it doesn’t answer. Try again.',
+  },
+};
 
 interface Job extends Watch {
   page: Page;
@@ -88,12 +110,16 @@ export class Agents implements Way {
   private models = new Map<string, string>();
   private waiting = new Set<() => void>();
   /** Since then, a page may be on its way back. */
-  private lost = Date.now();
+  private lost: number;
   private opening: Promise<boolean> | null = null;
   private world: Surroundings;
+  private words: (typeof WORDS)['seen'];
 
   constructor(world: Surroundings) {
     this.world = world;
+    this.words = world.headless ? WORDS.unseen : WORDS.seen;
+    // Where nobody sees them, there are only pages that this has opened itself.
+    this.lost = world.headless ? 0 : Date.now();
   }
 
   /** A page has come. Returns what to do when it goes. */
@@ -112,11 +138,7 @@ export class Agents implements Way {
       this.pages.delete(page.id);
       this.lost = Date.now();
       for (const job of this.jobs.values())
-        if (job.page === page)
-          job.done({
-            error:
-              'The page was closed or reloaded meanwhile. Look at the project before you go on.',
-          });
+        if (job.page === page) job.done({ error: this.words.left });
       setTimeout(() => this.settle(), RETURN_MS).unref();
     };
   }
@@ -181,12 +203,15 @@ export class Agents implements Way {
     });
   }
 
-  private open(): Promise<boolean> {
-    this.world.show();
-    return this.arrival(START_MS).then((came) => {
-      if (!came) this.world.missed?.();
-      return came;
-    });
+  private async open(): Promise<boolean> {
+    const given = new AbortController();
+    const why = this.world.show();
+    const came = await Promise.race([
+      this.arrival(START_MS, given.signal),
+      ...(why ? [why.then((text) => Promise.reject(new Error(text)))] : []),
+    ]).finally(() => given.abort());
+    if (!came) this.world.missed?.();
+    return came;
   }
 
   /** The page to work in, and whether it had to be opened. */
@@ -202,10 +227,7 @@ export class Agents implements Way {
       this.opening ??= this.open().finally(() => {
         this.opening = null;
       });
-      if (!(await this.opening))
-        throw new Error(
-          'The slicer was opened in the user’s browser, but it doesn’t answer. If the browser asks whether the page may reach apps on this device, the user has to allow it. Then try again.',
-        );
+      if (!(await this.opening)) throw new Error(this.words.missing);
       signal?.throwIfAborted();
     }
     this.settle(Date.now() - this.lastCall > REST_MS);
@@ -221,13 +243,12 @@ export class Agents implements Way {
     const model = path === undefined ? null : await modelAt(path);
     if (folder !== undefined) await folderAt(folder);
     const { page, opened } = await this.page(signal);
-    if (knows && knows !== page.id && !opened && name !== 'get_project')
-      throw new Error(
-        'The tab you worked in was closed, or the user has moved on to another one. That one has a project of its own: look at it with get_project, then go on.',
-      );
+    // A page that was just opened for the user says so itself. Where nobody sees it, only this does.
+    const strange = knows && knows !== page.id && (!opened || this.world.headless);
+    if (strange && name !== 'get_project') throw new Error(this.words.another);
     if (local && page.site)
       throw new Error(
-        `The user works on the website, which can’t reach printers. Only the slicer at ${page.address.replace('127.0.0.1', 'localhost')} can. open_in_bambu_studio works from here, too.`,
+        `The user works on the website, which can’t reach printers. Only the slicer at ${page.address.replace('127.0.0.1', 'localhost')} can: ask them to open it and to choose “Work in this tab” in the menu at the top right. The project doesn’t come along, so save it with save_file (“project”) before, and open it there. open_in_bambu_studio works from here, too.`,
       );
     this.lastCall = Date.now();
     const id = randomBytes(12).toString('base64url');
@@ -242,12 +263,7 @@ export class Agents implements Way {
           reject(new Error(why));
         };
         const cancelled = stop('Cancelled');
-        const asleep = setTimeout(
-          stop(
-            'The slicer’s tab doesn’t answer. The browser may have put it to sleep. Ask the user to look at it, then try again.',
-          ),
-          ASLEEP_MS,
-        );
+        const asleep = setTimeout(stop(this.words.asleep), ASLEEP_MS);
         signal?.addEventListener('abort', cancelled, { once: true });
         this.jobs.set(id, {
           page,

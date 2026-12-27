@@ -1504,8 +1504,19 @@ for (const type of ['keydown', 'keyup'] as const)
 
 let current: Viewer | null = null;
 export const viewer = () => current;
-export const mountViewer = (canvas: HTMLCanvasElement) => {
-  current = new Viewer(canvas);
+let problem: string | null = null;
+/** Why there is no view, when the browser can't draw in 3D. All the rest works without one. */
+export const viewerProblem = () => problem;
+
+export const mountViewer = (canvas: HTMLCanvasElement): Viewer | null => {
+  try {
+    current = new Viewer(canvas);
+    problem = null;
+  } catch (e) {
+    console.warn('No view:', e);
+    current = null;
+    problem = 'This browser can’t draw in 3D, because WebGL is off or missing.';
+  }
   return current;
 };
 export const unmountViewer = () => {

@@ -1,9 +1,9 @@
 /** The ways to a printer that only the app on this computer has. The user always starts the print. */
 import { printerType } from '@alpaca/formats';
-import type { PrinterInfo, Status } from '@alpaca/local/types';
+import type { PrinterInfo, Spool, Status } from '@alpaca/local/types';
 import { z } from 'zod';
 import { duration, summarize } from '../engine/result.ts';
-import { openInStudio, saveOnCard, startOn } from '../local/client.ts';
+import { isHeadless, openInStudio, saveOnCard, startOn } from '../local/client.ts';
 import { type Need, obstacle, presetFor, shortModel, spoolsFor } from '../local/fit.ts';
 import { look } from '../local/printers.ts';
 import { type Asking, app, itemsOn, notify, set } from '../project/store.ts';
@@ -78,10 +78,17 @@ const missing = (needs: Need[], status: Status) => {
 
 let sending: AbortController | null = null;
 export const stopSending = () => sending?.abort();
+/** Files go to a printer one after the other. */
+let queue: Promise<unknown> = Promise.resolve();
 
-async function send(printer: string, file: string, bytes: Uint8Array, signal?: AbortSignal) {
+function send(printer: string, file: string, bytes: Uint8Array, signal?: AbortSignal) {
+  const turn = queue.then(() => sendNow(printer, file, bytes, signal));
+  queue = turn.catch(() => {});
+  return turn;
+}
+
+async function sendNow(printer: string, file: string, bytes: Uint8Array, signal?: AbortSignal) {
   signal?.throwIfAborted();
-  if (sending) throw new Error(`Another file is still on its way to ${app().sending?.to}.`);
   sending = new AbortController();
   signal?.addEventListener('abort', stopSending, { once: true });
   const progress = (percent: number) => set({ sending: { to: printer, percent } });
@@ -204,19 +211,36 @@ export const startPrint = command({
   effect: 'consequential',
   local: true,
   async run({ printer: name, plate }, { signal }) {
+    if (isHeadless) throw new Error('Nobody sees this page, so nobody can say yes here.');
     // Otherwise someone could say yes to one and get another.
     if (starting)
       throw new Error('Another print still waits for a yes, or is on its way to the printer.');
     starting = true;
     try {
-      return await askAndStart(name, plate, signal);
+      const last = await lastLook(name, plate, signal);
+      const yes = await new Promise<Yes | null>((resolve) => {
+        signal?.addEventListener('abort', () => resolve(null), { once: true });
+        set({ asking: { ...last.question, answer: resolve } });
+      });
+      set({ asking: null });
+      if (!yes) return { started: false, reason: 'The user decided against it.' };
+      return await startWith(last, yes, signal);
     } finally {
       starting = false;
     }
   },
 });
 
-async function askAndStart(name?: string, number?: number, signal?: AbortSignal) {
+type Yes = NonNullable<Parameters<Asking['answer']>[0]>;
+
+/** All that someone has to see before they say yes, and what they say yes to. */
+interface LastLook {
+  file: string;
+  bytes: Uint8Array;
+  question: Omit<Asking, 'answer'>;
+}
+
+async function lastLook(name?: string, number?: number, signal?: AbortSignal): Promise<LastLook> {
   const { printer } = await taker(name);
   if (!printer.takes_jobs)
     throw new Error(
@@ -231,33 +255,86 @@ async function askAndStart(name?: string, number?: number, signal?: AbortSignal)
   const { seconds, grams } = summarize(made.result, configOf(schema, catalog, made.project));
   const needs = needsOf(made);
   signal?.throwIfAborted();
-  const yes = await new Promise<Parameters<Asking['answer']>[0]>((resolve) => {
-    signal?.addEventListener('abort', () => resolve(null), { once: true });
-    set({
-      asking: {
-        printer: printer.name,
-        title: `${file.replace(/\.gcode\.3mf$/, '')}, ${duration(seconds)}, ${Math.round(grams)} g`,
-        plate: made.project.bedType,
-        needs,
-        spools: status.spools,
-        slots: spoolsFor(needs, status.spools).map((s) => s?.slot ?? null),
-        answer: resolve,
-      },
-    });
-  });
-  set({ asking: null });
-  if (!yes) return { started: false, reason: 'The user decided against it.' };
+  return {
+    file,
+    bytes: made.bytes,
+    question: {
+      printer: printer.name,
+      title: `${file.replace(/\.gcode\.3mf$/, '')}, ${duration(seconds)}, ${Math.round(grams)} g`,
+      plate: made.project.bedType,
+      needs,
+      spools: status.spools,
+      slots: spoolsFor(needs, status.spools).map((s) => s?.slot ?? null),
+    },
+  };
+}
+
+async function startWith({ file, bytes, question }: LastLook, yes: Yes, signal?: AbortSignal) {
+  const { printer, needs } = question;
   // The printer wants a place for every filament of the project, up to the last one it prints.
   const slots: number[] = Array(needs.at(-1)!.slot + 1).fill(-1);
   needs.forEach((need, i) => {
     slots[need.slot] = yes.slots[i];
   });
-  await send(printer.name, file, made.bytes, signal);
+  await send(printer, file, bytes, signal);
   signal?.throwIfAborted();
   const { levelling, timelapse } = yes;
-  await startOn(printer.name, { file, slots, levelling, timelapse });
-  notify(`${printer.name} has started to print.`);
-  return { started: true, printer: printer.name, file };
+  await startOn(printer, { file, slots, levelling, timelapse });
+  notify(`${printer} has started to print.`);
+  return { started: true, printer, file };
+}
+
+if (isHeadless) {
+  /** What the agent's program is asking its user about. Only the last one counts, and only once. */
+  let open: (LastLook & { id: string }) | null = null;
+
+  command({
+    name: 'ask_to_print',
+    title: 'Ask before a print',
+    description: 'Gets all that the user has to know before they say yes to a print.',
+    input: z.object({ printer: printerName, plate: plateNumber }),
+    effect: 'consequential',
+    async run({ printer, plate }, { signal }) {
+      open = null;
+      const look = await lastLook(printer, plate, signal);
+      const { needs, spools } = look.question;
+      const types = needs.map((n) => n.type).filter((t) => !spools.some((s) => s.type === t));
+      if (types.length)
+        throw new Error(
+          `There is no ${[...new Set(types)].join(' or ')} in ${look.question.printer}. Ask the user to load it, or slice with what list_printers says is loaded.`,
+        );
+      open = { ...look, id: crypto.randomUUID() };
+      return { id: open.id, ...look.question };
+    },
+  });
+
+  command({
+    name: 'print_confirmed',
+    title: 'Print',
+    description: 'Starts the print that the user has said yes to.',
+    input: z.object({
+      id: z.string(),
+      slots: z.array(z.number().int()),
+      levelling: z.boolean(),
+      timelapse: z.boolean(),
+    }),
+    effect: 'consequential',
+    async run({ id, ...yes }, { signal }) {
+      const look = open;
+      if (look?.id !== id) throw new Error('This isn’t what the user was asked about last.');
+      open = null;
+      const { printer, needs, spools } = look.question;
+      const { status } = await taker(printer);
+      const place = (all: Spool[], i: number) => all.find((s) => s.slot === yes.slots[i]);
+      const same = needs.every((need, i) => {
+        const [then, now] = [place(spools, i), place(status.spools, i)];
+        return now?.type === need.type && then?.type === now.type && then.color === now.color;
+      });
+      if (!same || yes.slots.length !== needs.length)
+        throw new Error('The spools don’t go with the plate, or have changed. Ask again.');
+      return startWith(look, yes, signal);
+    },
+  });
 }
 
 /** So that ⌘K finds each printer by its name. */

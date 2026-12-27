@@ -2,7 +2,7 @@
   "name": "alpaca-slicer",
   "version": "0.1.0",
   "private": true,
-  "description": "A fast 3D-printing slicer that runs entirely in your browser, for people and for agents.",
+  "description": "The 3D-printing slicer that is made for agents: an MCP server on your computer, and a light slicer in your browser.",
   "license": "AGPL-3.0-or-later",
   "author": "Jonathan Hornung",
   "repository": { "type": "git", "url": "git+https://github.com/alpaca-tools/alpaca-slicer.git" },

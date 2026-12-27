@@ -13,17 +13,21 @@ import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
 import { basename, extname, join, normalize, sep } from 'node:path';
-import { Readable } from 'node:stream';
 import { agentRoutes, type Doors } from './agent-routes.ts';
 import { bodyOf, FRESH, HEADERS, LIVE, same, sendJson, startLines } from './http.ts';
 import type { Printer } from './printers.ts';
 import { Refusal } from './refusal.ts';
+import type { Kept, Shelf } from './shelf.ts';
 import type { Studio } from './studio.ts';
 import type { Setup, Start, Status } from './types.ts';
 
 export interface World {
   /** The built app. Null for what the website has, so that it is never an old one. */
   dist: string | null;
+  /** Where to keep what comes from the website. */
+  shelf?: Shelf;
+  /** Nobody sees the page. */
+  headless?: boolean;
   studio: Studio | null;
   printers(): Printer[];
   status(p: Printer): Promise<Status>;
@@ -211,37 +215,75 @@ export function createApp(world: World, doors: Doors): Server {
   }
 
   function sendPage(res: ServerResponse, html: string) {
-    const tag = `<meta name="alpaca-local" content="${token}" />`;
+    const tag = [
+      `<meta name="alpaca-local" content="${token}" />`,
+      ...(world.headless ? ['<meta name="alpaca-headless" content="yes" />'] : []),
+    ].join('');
     res.writeHead(200, { ...HEADERS, ...FRESH, 'Content-Type': TYPES['.html'] });
     res.end(html.replace('</head>', `${tag}</head>`));
   }
 
-  /** The browser keeps what it gets and only asks if it has changed, so this doesn't have to. */
+  const offline = () => new Refusal(502, 'The slicer can’t be loaded. Is this computer offline?');
+
+  /** What the website has at this address, or had the last time. */
+  async function siteFile(path: string): Promise<Kept> {
+    const file = path === '/' ? '/index.html' : path;
+    const kept = (await world.shelf?.get(file)) ?? null;
+    // Its name changes with what is in it.
+    if (kept && path.startsWith('/assets/')) return kept;
+    const known = kept?.version;
+    // Some networks swallow what is sent. A slow one may take its time, as long as something comes.
+    const stop = new AbortController();
+    const timer = setTimeout(() => stop.abort(), kept ? 8000 : 30_000);
+    try {
+      const answer = await fetch(`${site}${path}`, {
+        headers: known ? { 'If-None-Match': known } : {},
+        redirect: 'error',
+        signal: stop.signal,
+      }).catch(() => null);
+      if (kept && (!answer || answer.status === 304 || answer.status >= 500)) return kept;
+      if (!answer || answer.status >= 500) throw offline();
+      if (!answer.ok) throw new Refusal(404, 'There is nothing here.');
+      const chunks: Uint8Array[] = [];
+      try {
+        for await (const chunk of answer.body ?? []) {
+          timer.refresh();
+          chunks.push(chunk);
+        }
+      } catch {
+        // There is a new version. The old file wouldn't go with the others.
+        throw offline();
+      }
+      const bytes = Buffer.concat(chunks);
+      const version = answer.headers.get('etag');
+      await world.shelf?.put(file, bytes, version);
+      return { bytes, version };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /** The browser keeps what it gets and only asks if it has changed. */
   async function fromSite(req: IncomingMessage, res: ServerResponse, url: URL) {
-    const start = /\/(index\.html)?$/.test(url.pathname);
-    const known = req.headers['if-none-match'];
-    const answer = await fetch(`${site}${url.pathname}`, {
-      method: start ? 'GET' : req.method,
-      headers: known && !start ? { 'If-None-Match': known } : {},
-      redirect: 'error',
-    }).catch(() => {
-      throw new Refusal(502, 'The slicer can’t be loaded. Is this computer offline?');
-    });
-    if (!answer.ok && answer.status !== 304) throw new Refusal(404, 'There is nothing here.');
-    if (start) return sendPage(res, await answer.text());
-    const version = answer.headers.get('etag');
-    const type = TYPES[extname(url.pathname)] ?? answer.headers.get('content-type');
-    res.writeHead(answer.status, {
+    const start = /^\/(index\.html)?$/.test(url.pathname);
+    const { bytes, version } = await siteFile(start ? '/' : url.pathname);
+    if (start) return sendPage(res, bytes.toString());
+    const headers = {
       ...HEADERS,
       ...(isLive(url.pathname) ? LIVE : {}),
       ...(version ? { ETag: version } : {}),
-      ...(answer.status === 200 && type ? { 'Content-Type': type } : {}),
       ...keeping(url.pathname),
+    };
+    if (version && req.headers['if-none-match'] === version) {
+      res.writeHead(304, headers);
+      return res.end();
+    }
+    res.writeHead(200, {
+      ...headers,
+      'Content-Type': TYPES[extname(url.pathname)] ?? 'application/octet-stream',
+      'Content-Length': bytes.length,
     });
-    if (!answer.body || req.method === 'HEAD') return res.end();
-    Readable.fromWeb(answer.body as import('node:stream/web').ReadableStream)
-      .on('error', () => res.destroy())
-      .pipe(res);
+    res.end(req.method === 'HEAD' ? undefined : bytes);
   }
 
   async function page(req: IncomingMessage, res: ServerResponse, url: URL) {

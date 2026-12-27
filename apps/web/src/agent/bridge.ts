@@ -6,11 +6,12 @@
 import { PORT } from '@alpaca/local/site';
 import type { Answer, Call, Order } from '@alpaca/local/types';
 import { execute } from '../commands/registry.ts';
-import { isLocal, linesOf, proof } from '../local/client.ts';
+import { isHeadless, isLocal, linesOf, proof } from '../local/client.ts';
 import { app, notify, set, useApp } from '../project/store.ts';
 import { inBrowser, inTab } from '../storage.ts';
 import { agentCommand, describeCommands } from './describe.ts';
 import { takePicture } from './picture.ts';
+import { plateState, viewPlate } from './plate.ts';
 
 const KEY = 'alpaca-agents';
 const ID = 'alpaca-page';
@@ -42,7 +43,9 @@ function myName(anew = false): string {
 }
 
 /** What only agents outside of the browser need: they see neither the page nor its list of tools. */
-const extra = new Map([describeCommands, takePicture].map((c) => [c.name, c]));
+const extra = new Map(
+  [describeCommands, takePicture, viewPlate, plateState].map((c) => [c.name, c]),
+);
 
 const running = new Map<string, AbortController>();
 
@@ -59,9 +62,14 @@ async function take({ id, name, input, outside }: Call) {
   );
   if (late) return void running.delete(id);
   let last = 0;
-  const progress = useApp.subscribe(({ job }) => {
-    if (!job || job.percent < last + 5) return;
-    last = job.percent;
+  let onItsWay = false;
+  const progress = useApp.subscribe(({ job, sending }) => {
+    const now = sending ?? job;
+    // Once it is sliced, the way to the printer begins at 0 again.
+    if (!!sending !== onItsWay) last = 0;
+    onItsWay = !!sending;
+    if (!now || now.percent < last + 5) return;
+    last = now.percent;
     say({ percent: last });
   });
   try {
@@ -85,6 +93,8 @@ async function take({ id, name, input, outside }: Call) {
     await say({ error: e instanceof Error ? e.message : String(e) });
   } finally {
     progress();
+    // Nobody else can reload it, and the next call may have more luck.
+    if (isHeadless && app().failure) location.reload();
     running.delete(id);
     if (!running.size) change({ doing: null });
   }
