@@ -23,7 +23,7 @@ import { Refusal } from './refusal.ts';
 import type { Kept, Shelf } from './shelf.ts';
 import type { Studio } from './studio.ts';
 import type { Setup, Start, Status } from './types.ts';
-import { isOwn } from './whose.ts';
+import { getReady, isOwn } from './whose.ts';
 
 export interface World {
   /** The built app. Null for what the website has, so that it is never an old one. */
@@ -353,5 +353,6 @@ export function createApp(world: World, doors: Doors, own = isOwn): Server {
       req.resume();
     }
   });
+  server.once('listening', getReady);
   return server;
 }

@@ -43,10 +43,10 @@ describe.runIf(endianness() === 'LE')('what Linux writes about connections', () 
 });
 
 it('knows where nobody can tell', () => {
-  expect(wayToTell('win32', '10.0.26100')).toBeNull();
   expect(wayToTell('linux', '6.6.87.2-microsoft-standard-WSL2')).toBeNull();
   expect(wayToTell('linux', '6.8.0-51-generic')).not.toBeNull();
   expect(wayToTell('darwin', '27.3.0')).not.toBeNull();
+  expect(wayToTell('win32', '10.0.26100')).not.toBeNull();
 });
 
 describe.runIf(wayToTell())('a connection to this computer', () => {
@@ -74,7 +74,8 @@ describe.runIf(wayToTell())('a connection to this computer', () => {
   it('is the user’s, and nobody else’s', async () => {
     const { socket, leave } = await connection();
     expect(await isOwn(socket)).toBe(true);
-    expect(await isOwn(socket, process.getuid!() + 1)).toBe(false);
+    // Windows has no numbers for users. There a real one tries it, in windows.test.ts.
+    if (process.getuid) expect(await isOwn(socket, process.getuid() + 1)).toBe(false);
     await leave();
     socket.destroy();
   });
