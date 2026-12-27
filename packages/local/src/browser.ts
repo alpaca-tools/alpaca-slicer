@@ -6,7 +6,7 @@ import { type ChildProcess, spawn } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
-import { basename, delimiter, isAbsolute, join, posix, win32 } from 'node:path';
+import { basename, isAbsolute, join, posix, win32 } from 'node:path';
 
 type Env = Record<string, string | undefined>;
 
@@ -100,7 +100,7 @@ function places(env: Env, platform: NodeJS.Platform, home: string): string[] {
     'microsoft-edge',
     'brave-browser',
   ];
-  const folders = (env.PATH ?? '').split(delimiter).filter(isAbsolute);
+  const folders = (env.PATH ?? '').split(posix.delimiter).filter(isAbsolute);
   return names.flatMap((name) => [...folders, '/snap/bin'].map((f) => posix.join(f, name)));
 }
 

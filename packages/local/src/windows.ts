@@ -11,8 +11,8 @@ import type { Ends } from './whose.ts';
 /**
  * Windows keeps the number of the process that has opened a connection, also when that one has long
  * ended and another holds it. Such a number gets used again, so somebody could wait until it is one of
- * the user's. That is why the process must have started before the connection. All about it comes from
- * one handle, so it can't become another process in between.
+ * the user's. That is why the process must have started before the connection, and still be there. All
+ * about it comes from one handle, so it can't become another process in between.
  *
  * It answers each line with one of its own. No single quotes, because PowerShell gets it in some.
  */
@@ -29,12 +29,14 @@ public static class Whose {
   [DllImport("kernel32.dll")]
   static extern bool GetProcessTimes(IntPtr process, out long start, out long end, out long kernel, out long user);
   [DllImport("kernel32.dll")]
+  static extern bool GetExitCodeProcess(IntPtr process, out int code);
+  [DllImport("kernel32.dll")]
   static extern bool CloseHandle(IntPtr handle);
   [DllImport("advapi32.dll")]
   static extern bool OpenProcessToken(IntPtr process, int access, out IntPtr token);
 
   const int OPEN = 5, TOO_SMALL = 122, IPV4 = 2, WITH_TIMES = 8, HEAD = 8, ROW = 160;
-  const int QUERY_LIMITED = 0x1000, TOKEN_QUERY = 8;
+  const int QUERY_LIMITED = 0x1000, TOKEN_QUERY = 8, RUNNING = 259;
   static readonly SecurityIdentifier me = WindowsIdentity.GetCurrent().User;
 
   static bool IsMine(int id, long opened) {
@@ -43,6 +45,8 @@ public static class Whose {
     try {
       long start, end, kernel, user;
       if (!GetProcessTimes(process, out start, out end, out kernel, out user) || start > opened) return false;
+      int code;
+      if (!GetExitCodeProcess(process, out code) || code != RUNNING) return false;
       if (!OpenProcessToken(process, TOKEN_QUERY, out token)) return false;
       using (WindowsIdentity owner = new WindowsIdentity(token)) return me.Equals(owner.User);
     } finally {
@@ -89,6 +93,12 @@ public static class Whose {
   }
 }`;
 
+/** The modules of a newer PowerShell, which may have started this program, don't work in the old one. */
+export const surroundings = () =>
+  Object.fromEntries(
+    Object.entries(process.env).filter(([name]) => name.toLowerCase() !== 'psmodulepath'),
+  );
+
 /** So long it waits for the next question before it leaves the user's memory. */
 const REST_MS = 5 * 60_000;
 const PATIENCE_MS = 20_000;
@@ -108,16 +118,12 @@ class Helper {
 
   constructor(left: () => void) {
     this.left = left;
-    // Its modules are not those of a newer PowerShell that may have started this program.
-    const env = Object.fromEntries(
-      Object.entries(process.env).filter(([name]) => name.toLowerCase() !== 'psmodulepath'),
-    );
     const folder = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32/WindowsPowerShell/v1.0');
     const script = `$ErrorActionPreference = 'Stop'; Add-Type -TypeDefinition '${ASKS}'; [Whose]::Run()`;
     this.child = spawn(
       join(folder, 'powershell.exe'),
       ['-NoProfile', '-NonInteractive', '-Command', script],
-      { env, stdio: 'pipe', windowsHide: true },
+      { env: surroundings(), stdio: 'pipe', windowsHide: true },
     );
     const { stdin, stdout, stderr } = this.child;
     createInterface({ input: stdout! }).on('line', (line) => this.hear(line));

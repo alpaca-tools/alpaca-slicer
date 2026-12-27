@@ -12,7 +12,7 @@ import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../src/server.ts';
 import { isOwn } from '../src/whose.ts';
-import { ASKS } from '../src/windows.ts';
+import { ASKS, surroundings } from '../src/windows.ts';
 import { testDoors } from './doors.ts';
 
 const run = promisify(execFile);
@@ -34,7 +34,7 @@ else:
     c.stdout.readline()
 `;
 
-const { PSModulePath: _, ...env } = process.env;
+const env = surroundings();
 const powershell = async (script: string) =>
   (await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { env }))
     .stdout;
