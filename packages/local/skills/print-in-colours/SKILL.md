@@ -148,7 +148,7 @@ It saves filament but hardly time, and only as much as the infill can take. In l
 [{ "command": "set_purge_volume", "input": { "factor": 0.7 } }, { "command": "slice" }]
 ```
 
-0.6 to 0.8 mostly works, below that the old colour gets into the new one, first seen from dark to light. `{"from": 2, "to": 1, "mm3": 300}` sets one pair. Without input it goes back to the computed amounts. Set it before the first `slice`, and check that `purged_g` is lower afterwards; if it is still the same, the result is the old one, and changing any other setting slices anew.
+0.6 to 0.8 mostly works, below that the old colour gets into the new one, first seen from dark to light. `{"from": 2, "to": 1, "mm3": 300}` sets one pair. Without input it goes back to the computed amounts. Check that `purged_g` is lower after the next `slice`.
 
 **The prime tower** is as high as the last change. It costs little on a flat part and much on a high one: on an alpaca of 50 mm, one change at 25 mm costs 7 min and 3 g with it, about 1 min without. For a single change by height it can be left out (`enable_prime_tower` false). With changes in many layers leave it on, or blobs and pale places get into the model. It needs room: if `prime_tower` in `get_project` has `fits` false, `arrange_objects`.
 
