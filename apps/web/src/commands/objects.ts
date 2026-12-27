@@ -3,6 +3,7 @@ import { boxOf, paintOn, splitBodies } from '@alpaca/formats';
 import { z } from 'zod';
 import { arrangeObjects, orientObject } from '../engine/client.ts';
 import { jobObject, plateConfig } from '../engine/job.ts';
+import { isStrong } from '../engine/strong.ts';
 import { failureOf } from '../late.ts';
 import { inOrder } from '../project/areas.ts';
 import {
@@ -168,22 +169,39 @@ export const openModel = command({
   },
 });
 
+async function example(file: string, signal?: AbortSignal) {
+  const response = await fetch(`${import.meta.env.BASE_URL}${file}`, { signal }).catch(() => null);
+  if (!response?.ok) throw new Error('The example can’t be loaded. Are you offline?');
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  const items = await openBytes([{ name: 'Alpaca.3mf', bytes }]);
+  return { objects: items.map(describeItem) };
+}
+
 export const openExample = command({
   name: 'open_example',
   title: 'Open the example',
   description:
-    'Puts an example on the plate: an alpaca with glasses, 50 mm high, that prints without supports. Returns the new object.',
+    'Puts an example on the plate: a low poly alpaca with glasses, 73 × 136 × 145 mm. It prints without supports, which takes about 3 hours; scale_objects makes it smaller. Returns the new object.',
   input: z.object({}),
   effect: 'modifies',
   menu: { label: 'Open the example alpaca' },
+  run: (_, { signal }) => example('alpaca.3mf', signal),
+});
+
+export const openDetailedExample = command({
+  name: 'open_detailed_example',
+  title: 'Open the detailed example',
+  description:
+    'Puts a very detailed example on the plate: a woolly alpaca with glasses on a cutting mat, among tools and a small printer, 162 × 162 × 149 mm. It prints without supports, which takes about 8 hours. Slicing it takes about 1.4 GB of memory, so it says no on a computer that isn’t strong enough; open_example works everywhere. Returns the new object.',
+  input: z.object({}),
+  effect: 'modifies',
+  menu: { label: 'Open the detailed alpaca', when: isStrong },
   async run(_, { signal }) {
-    const response = await fetch(`${import.meta.env.BASE_URL}alpaca.3mf`, { signal }).catch(
-      () => null,
-    );
-    if (!response?.ok) throw new Error('The example can’t be loaded. Are you offline?');
-    const bytes = new Uint8Array(await response.arrayBuffer());
-    const items = await openBytes([{ name: 'Alpaca.3mf', bytes }]);
-    return { objects: items.map(describeItem) };
+    if (!isStrong())
+      throw new Error(
+        'The detailed example needs a stronger computer than this one. The example alpaca works everywhere.',
+      );
+    return example('alpaca-detailed.3mf', signal);
   },
 });
 

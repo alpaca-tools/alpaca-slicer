@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { expect } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 import { strFromU8, unzipSync } from 'fflate';
 import {
   cube,
@@ -92,8 +92,50 @@ test('has an example for those without a file', async ({ page }) => {
   await expect(page.locator('.sentence')).toContainText('no supports');
   const { plates } = await run(page, 'get_project');
   expect(plates[0].objects).toHaveLength(1);
-  expect(plates[0].objects[0]).toMatchObject({ name: 'Alpaca', bottom_mm: 0 });
+  const [alpaca] = plates[0].objects;
+  expect(alpaca).toMatchObject({ name: 'Alpaca', bottom_mm: 0 });
+  // Large enough to show something, and with its brim it still fits on the smallest plate.
+  expect(Math.max(...alpaca.size_mm)).toBeGreaterThan(120);
+  for (const side of alpaca.size_mm) expect(side).toBeLessThanOrEqual(162);
 });
+
+/** Makes the page believe that it runs on another computer. */
+const pretend = (page: Page, cores: number, memory?: number) =>
+  page.addInitScript(
+    ([hardwareConcurrency, deviceMemory]) => {
+      // What isn't known arrives here as null.
+      for (const [name, value] of Object.entries({ hardwareConcurrency, deviceMemory }))
+        Object.defineProperty(Navigator.prototype, name, { get: () => value ?? undefined });
+    },
+    [cores, memory] as const,
+  );
+
+test('offers the detailed example to a strong computer', async ({ page }) => {
+  // Not every browser tells how much memory there is.
+  await pretend(page, 8);
+  await start(page);
+  await page.getByRole('button', { name: 'Or with a very detailed one' }).click();
+  await expect(page.locator('.sentence')).toContainText('no supports');
+  const { plates } = await run(page, 'get_project');
+  expect(plates[0].objects).toHaveLength(1);
+  const [alpaca] = plates[0].objects;
+  expect(alpaca).toMatchObject({ name: 'Alpaca', bottom_mm: 0 });
+  // It fills a plate of 180 × 180 mm and leaves room for the brim.
+  for (const side of alpaca.size_mm) expect(side).toBeGreaterThan(140);
+  for (const side of alpaca.size_mm) expect(side).toBeLessThanOrEqual(162);
+});
+
+for (const [what, cores, memory] of [
+  ['few cores', 4, 16],
+  ['little memory', 8, 4],
+] as const)
+  test(`keeps the detailed example from a computer with ${what}`, async ({ page }) => {
+    await pretend(page, cores, memory);
+    await start(page);
+    await expect(page.getByRole('button', { name: 'Try it with an alpaca' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Or with a very detailed one' })).toBeHidden();
+    await expect(run(page, 'open_detailed_example')).rejects.toThrow(/needs a stronger computer/);
+  });
 
 test('lets the layers follow the shape', async ({ page }) => {
   await start(page);

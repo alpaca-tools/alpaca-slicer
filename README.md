@@ -123,7 +123,7 @@ For you and for agents alike:
     <td width="50%"><img src="docs/heights.webp" alt="The alpaca with stripes from blue to red, blue where a surface slopes"><br>Thin layers where the shape needs them</td>
   </tr>
   <tr>
-    <td><img src="docs/cut.webp" alt="A plane goes through the alpaca at 25.3 mm, and the half above it is see-through"><br>Cuts, with pegs to join the halves</td>
+    <td><img src="docs/cut.webp" alt="A plane goes through the alpaca at 72.4 mm, and the half above it is see-through"><br>Cuts, with pegs to join the halves</td>
     <td><img src="docs/paint.webp" alt="A white alpaca with orange glasses and dark eyes, under a round brush"><br>Several colours, painted on</td>
   </tr>
 </table>
@@ -209,7 +209,7 @@ npm run dev
 
 `npm test` runs the unit tests, `npm run test:e2e` the browser tests against the build from `npm run build`.
 `node scripts/slice.ts file.3mf` slices without a browser, `node scripts/measure.ts` measures the speed, and
-`node scripts/pictures.ts` makes the pictures on this page. The alpaca is ours, from `scripts/alpaca.ts`, and
+`node scripts/pictures.ts` makes the pictures on this page. The alpacas are ours, from `scripts/alpaca.ts`, and
 free to use for anything ([CC0](https://creativecommons.org/publicdomain/zero/1.0/)).
 
 ## License

@@ -26,6 +26,7 @@
     "show_model()",
     "show_layers(layer?, height_mm?, from_layer?, color_by?: feature|filament|speed|height|width|time, hide[]?)",
     "open_example()",
+    "open_detailed_example()",
     "add_model(name, format: obj|stl, text)",
     "add_shape(shape: box|cylinder|sphere|cone, size_mm[3]?)",
     "select_objects(objects[])",

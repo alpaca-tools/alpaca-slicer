@@ -8,7 +8,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium, type Locator, type Page } from '@playwright/test';
-import { readThreeMf } from '../packages/formats/src/index.ts';
+import { lowPoly, pointsOn } from './alpaca/lowpoly.ts';
 
 const APP = process.env.URL ?? 'http://localhost:5298/';
 const DOCS = join(import.meta.dirname, '../docs');
@@ -66,6 +66,8 @@ const webp = (from: string, to: string, quality = 86) =>
   execFileSync('cwebp', ['-quiet', '-q', `${quality}`, '-m', '6', from, '-o', join(DOCS, to)]);
 
 const example = (page: Page) => page.getByRole('button', { name: 'Try it with an alpaca' });
+/** Until the plate is sliced. */
+const sliced = (page: Page) => page.getByText(/^Takes (?!about)/).waitFor({ timeout: 120_000 });
 const word = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 
 // ---- the film ----
@@ -134,7 +136,7 @@ async function film() {
   await page.getByText('Print on').waitFor();
   await page.waitForTimeout(400);
   for (let i = 0; i < 16; i++) await shoot();
-  await page.getByText(/^Takes (?!about)/).waitFor();
+  await sliced(page);
   await shoot(400);
 
   // Down through the layers, and closer.
@@ -178,7 +180,7 @@ async function film() {
   await page.mouse.down();
   await move(at.x, 90, 18);
   await page.mouse.up();
-  await page.getByText(/^Takes (?!about)/).waitFor();
+  await sliced(page);
   await move(...(await middle(page.getByRole('radio', { name: 'Model' }))), 9);
   await click();
   await shoot(1500);
@@ -186,7 +188,7 @@ async function film() {
   await close();
 
   const out = join(DOCS, 'film.webp');
-  const each = frames.flatMap((f) => ['-d', `${f.ms}`, '-lossy', '-q', '72', '-m', '4', f.file]);
+  const each = frames.flatMap((f) => ['-d', `${f.ms}`, '-lossy', '-q', '45', '-m', '4', f.file]);
   execFileSync('img2webp', ['-loop', '0', '-kmax', '200', ...each, '-o', out]);
   const seconds = frames.reduce((a, f) => a + f.ms, 0) / 1000;
   console.log(`film: ${seconds} s, ${Math.round(readFileSync(out).length / 1024)} kB`);
@@ -194,49 +196,19 @@ async function film() {
 
 // ---- the alpaca in three colours ----
 
-type V = [x: number, y: number, z: number];
-
-/** Paints the glasses and the eyes. The places are those in scripts/alpaca.ts. */
+/** Paints it face by face. The example lies in the middle of the plate, as it is in its file. */
 async function paint(run: Run) {
-  const { positions } = readThreeMf(
-    new Uint8Array(readFileSync(join(DOCS, '../apps/web/public/alpaca.3mf'))),
-  ).objects[0].parts[0].mesh;
-  const middle = [0, 1].map((axis) => {
-    const all = positions.filter((_, i) => i % 3 === axis);
-    return (all.reduce((a, b) => Math.min(a, b)) + all.reduce((a, b) => Math.max(a, b))) / 2;
-  });
-  const turn = (-128 * Math.PI) / 180;
-  const [cos, sin] = [Math.cos(turn), Math.sin(turn)];
-  const place = ([x, y, z]: V): V => [
-    128 - middle[0] + 0.8 * (x * cos - y * sin),
-    128 - middle[1] + 0.8 * (x * sin + y * cos),
-    0.8 * z,
-  ];
-  const stroke = (filament: number, width: number, ...points: V[]) =>
-    run('paint_object', { filament, line: { points: points.map(place), width: width * 0.8 } });
-
   for (const [i, color] of ['#ff6a3d', '#f6efe2', '#241c3d'].entries())
     await run('set_filament', { number: i + 1, color });
   await run('assign_filament', { filament: 2 });
-  for (const side of [1, -1]) {
-    const rim = (y: number, z: number): V => [16.8, side * (6 + y), 45.4 + z];
-    await stroke(
-      1,
-      3.4,
-      rim(-4.6, 1.4),
-      rim(-4.6, 3),
-      rim(-4, 3.7),
-      rim(4, 3.7),
-      rim(4.7, 3),
-      rim(4.7, -3),
-      rim(4, -3.7),
-      rim(-1.9, -3.7),
-    );
-    await stroke(1, 3.9, rim(4.8, 2.4), rim(4.8, -2.4));
-    await stroke(1, 3.7, [16.5, side * 10.1, 47.4], [2.5, side * 10.1, 47.4]);
-    await stroke(3, 3.7, [17.6, side * 5.7, 45.2]);
-  }
-  await stroke(1, 3.1, [16.9, -1.8, 46.8], [16.9, 1.8, 46.8]);
+  const mesh = lowPoly();
+  const colors = { glasses: 1, blanket: 1, eyes: 3, nose: 3, hooves: 3 } as const;
+  for (const part of ['glasses', 'blanket', 'eyes', 'nose', 'hooves'] as const)
+    for (const [x, y, z] of pointsOn(part, mesh)) {
+      if (z < 0.01) continue;
+      const surface_at = [128 + x, 128 + y, z];
+      await run('paint_object', { filament: colors[part], surface_at, edge_angle: 1 });
+    }
   // No tower on the plate, for the look.
   await run('change_settings', { settings: { enable_prime_tower: false } });
 }
@@ -268,49 +240,51 @@ async function stills() {
   await run('vary_layer_height', { on: true });
   await page.getByRole('button', { name: /^0\.\d+–0\.\d+ mm$/ }).click();
   await page.waitForTimeout(500);
-  await shot('heights.webp', 740, 110);
+  await shot('heights.webp', 700, 165);
   await page.keyboard.press('Escape');
   await page.setViewportSize({ width: 1500, height: 1000 });
   await run('undo');
 
-  await page.mouse.click(750, 400);
+  await page.mouse.click(690, 430);
   await page.keyboard.press('s');
   for (const [x, y] of [
-    [735, 530],
-    [837, 262],
+    [800, 500],
+    [708, 262],
   ]) {
     await page.mouse.click(x, y);
     await page.waitForTimeout(200);
   }
   await page.mouse.move(1300, 300);
   await page.waitForTimeout(500);
-  await shot('strong.webp', 390, 130);
+  await shot('strong.webp', 400, 165);
   await page.keyboard.press('Escape');
   await run('undo');
   await run('undo');
 
   await paint(run);
-  await page.mouse.click(750, 400);
+  await page.mouse.click(690, 430);
   await page.keyboard.press('c');
   await page.waitForTimeout(900);
-  await shot('cut.webp', 430, 100);
+  await shot('cut.webp', 420, 150);
   await page.keyboard.press('Escape');
   await page.keyboard.press('p');
-  await zoom(page, 730, 330, 9);
-  await shot('paint.webp', 390, 110);
+  await zoom(page, 830, 330, 10);
+  await page.mouse.move(745, 235);
+  await page.waitForTimeout(300);
+  await shot('paint.webp', 400, 90);
   await close();
 }
 
 /** The picture for shared links: 1280 × 640, the words on the left. */
 async function social() {
-  const { page, run, close } = await openApp(1840, 640, 1);
+  const { page, run, close } = await openApp(2030, 640, 1);
   await run('set_auto_slice', { on: false });
   await example(page).click();
   await page.getByText('Print on').waitFor();
   await page.waitForTimeout(1200);
   await paint(run);
-  await zoom(page, 920, 200, 6);
-  await zoom(page, 920, 400, 8);
+  await zoom(page, 1015, 200, 6);
+  await zoom(page, 1015, 400, 4);
   await page.evaluate(() => {
     for (const e of document.querySelectorAll<HTMLElement>('main > *:not(canvas)'))
       e.style.display = 'none';

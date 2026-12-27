@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { z } from 'zod';
-import { openBytes, openExample, undo } from '../commands/objects.ts';
+import { openBytes, openDetailedExample, openExample, undo } from '../commands/objects.ts';
 import { act, command, commands, execute } from '../commands/registry.ts';
+import { isStrong } from '../engine/strong.ts';
 import { app, itemsOn, notify, set, useApp } from '../project/store.ts';
 import { mountViewer, unmountViewer, viewer, viewerProblem } from '../viewer/viewer.ts';
 import { About, GitHub } from './About.tsx';
@@ -162,6 +163,11 @@ function Start() {
         <button type="button" className="plain" onClick={() => act(openExample({}))}>
           Try it with an alpaca
         </button>
+        {isStrong() && (
+          <button type="button" className="plain" onClick={() => act(openDetailedExample({}))}>
+            Or with a very detailed one
+          </button>
+        )}
       </div>
     </div>
   );
