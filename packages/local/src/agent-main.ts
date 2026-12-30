@@ -16,7 +16,7 @@ import { readPrinters } from './printers.ts';
 import { createApp, newFolder } from './server.ts';
 import { PORT } from './site.ts';
 import { Unseen } from './unseen.ts';
-import { doorsOf, openInBrowser, thisWorld } from './world.ts';
+import { doorsOf, openFile, openInBrowser, thisWorld } from './world.ts';
 
 /** Pages that are open look for this program every few seconds. */
 const FOUND_MS = 6500;
@@ -70,6 +70,7 @@ const surroundings: Promise<Surroundings> = loadGuides(beside('skills'))
     studio: world.studio,
     printers,
     folder: newFolder,
+    open: openFile,
     headless,
     view: existsSync(beside('plate.html')) ? readFileSync(beside('plate.html'), 'utf8') : null,
     guides,

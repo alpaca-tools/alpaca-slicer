@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { jobKey } from '../engine/job.ts';
 import { liveSettled } from '../engine/live.ts';
 import { isFresh, printedOn, shownPreview } from '../engine/preview.ts';
-import { duration, estimate, overAir, type Summary, summarize } from '../engine/result.ts';
+import { duration, estimate, type Summary, summarize, whereWeak } from '../engine/result.ts';
 import { cancelSlice, slicePlate } from '../engine/slicing.ts';
 import type { SliceResult } from '../engine/types.ts';
 import { load } from '../late.ts';
@@ -13,6 +13,7 @@ import { app, commit, itemsOn, notify, type PlateResult, set } from '../project/
 import type { Plate, Project } from '../project/types.ts';
 import { changedSettings, configOf, spoken, valueAt } from '../settings/edit.ts';
 import { nameOf } from '../settings/names.ts';
+import { at } from '../settings/values.ts';
 import { describeEvents } from './layers.ts';
 import { command } from './registry.ts';
 import { describeItem, loaded, round } from './shared.ts';
@@ -71,7 +72,8 @@ const describe = (r: Summary) => ({
 export function describeResult(result: PlateResult) {
   if (result.error) return { ok: false as const, error: result.error.message };
   const s = loaded();
-  const r = summarize(result.exact!, configOf(s.schema, s.catalog, s.project));
+  const config = configOf(s.schema, s.catalog, s.project);
+  const r = summarize(result.exact!, config);
   return {
     ok: true as const,
     ...describe(r),
@@ -80,9 +82,11 @@ export function describeResult(result: PlateResult) {
     ...(r.hanging.length
       ? {
           hanging: r.hanging,
-          where: overAir(result.exact!.toolpath),
+          where: whereWeak(result.exact!),
           what_helps:
-            'Another position (orient_objects finds one that needs little support), or supports: change_settings with enable_support.',
+            at(config.enable_support) === '1'
+              ? 'Supports are on, but don’t get there. Look for a support_blocker or no_support marks, and at support_type and support_on_build_plate_only. Or another position.'
+              : 'Another position (orient_objects finds one that needs little support), or supports: change_settings with enable_support.',
         }
       : {}),
   };

@@ -93,12 +93,12 @@ The preset's `auto_brim` adds a brim by itself where it finds one necessary. If 
 | -------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
 | `ok: false`, `error`       | Nothing was sliced. See the table below                                                                                |
 | `print_time`, `filament_g` | What to tell the user. The time includes `of_which_preparation_seconds`, about 5 to 7 minutes of heating and levelling |
-| `hanging`, `where`         | Something will sag or begins in mid-air. Don't hand this over without dealing with it                                  |
+| `hanging`, `where`         | Something will sag, begins in mid-air or hardly touches the bed. Don't hand this over without dealing with it          |
 | `seconds_by_line_type`     | Where the time goes. Much `Bridge` or `Overhang wall` means lines over air, much `Support` or `Prime tower` is waste   |
 | `filament_changes`         | What several colours cost                                                                                              |
 | `warnings`                 | Pass on what matters                                                                                                   |
 
-**No `hanging` is no proof.** Wide bridges and shallow slopes are not reported, and nothing is reported while supports are on. So look:
+**No `hanging` doesn't mean that it gets pretty.** Slopes from 25 to 45°, bridges up to 30 mm and small patches only get rough, so they are not reported. So look:
 
 ```json
 [
@@ -135,6 +135,8 @@ If `has_supports` is still false, or `Support` takes only seconds, nothing needs
 ## 7. Hand it over
 
 First tell the user in one or two sentences: time, grams, printer, filament, and what you changed and why. Then show it: `show_plate` for the plate in 3D, or `take_picture`. The tool `show_plate` takes `plate`; the step of the same name in `run_commands` switches to another plate and takes `number`.
+
+If the answer of `show_plate` has a `picture_file`, your program may not show the plate. Give the user that path, and offer to open it: `show_plate {"in_window": true}`.
 
 - **A file:** `save_file {"format": "gcode.3mf"}` for the printer or Bambu Studio, `{"format": "project"}` to go on with later. It goes to the downloads, never replaces a file, and returns its `path`. Give the user that path.
 - **Bambu Studio:** `open_in_bambu_studio`, the usual way to print. The user sends it from there.

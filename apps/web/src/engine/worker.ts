@@ -3,6 +3,7 @@
  * because starting its thread pool takes a while; without, every slice gets a fresh one.
  */
 import { modelSeconds, parseGcode, toolpathBuffers } from '@alpaca/formats';
+import { type Weak, weakPlaces } from './air.ts';
 import {
   arrange,
   checkVersion,
@@ -150,7 +151,14 @@ async function handle(q: Request): Promise<void> {
         toolpath.layerSeconds.set(layers);
         toolpath.layerSeconds[0] -= printTimeSec - (modelSeconds(gcode) ?? printTimeSec);
       }
-      reply({ type: 'slice', id: q.id, gcode, toolpath, report }, [
+      let weak: Weak[] = [];
+      try {
+        weak = weakPlaces(toolpath, q.job, report.stats!.sliceInfo);
+      } catch (e) {
+        // It is only advice, and no reason to lose the slice.
+        console.warn('[engine]', e);
+      }
+      reply({ type: 'slice', id: q.id, gcode, toolpath, report, weak }, [
         gcode.buffer as ArrayBuffer,
         ...toolpathBuffers(toolpath),
       ]);

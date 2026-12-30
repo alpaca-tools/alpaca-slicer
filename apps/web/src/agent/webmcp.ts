@@ -42,10 +42,10 @@ function offerInConsole() {
       const def = agentCommand(name.replace(PREFIX, ''));
       return def && asTool(def);
     },
-    run: async (name: string, input: unknown = {}) => {
+    run: async (name: string, input: unknown = {}, { signal }: { signal?: AbortSignal } = {}) => {
       const def = agentCommand(name.replace(PREFIX, ''));
       if (!def) throw new Error(`There is no command ${name}. alpaca.commands() lists them.`);
-      return execute(def, input, { byAgent: true });
+      return execute(def, input, { byAgent: true, signal });
     },
   };
 }

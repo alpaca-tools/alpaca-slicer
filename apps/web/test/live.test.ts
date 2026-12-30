@@ -41,6 +41,7 @@ const exact = (
     `; HEADER_BLOCK_START\n; model printing time: ${model}; total estimated time: 1h\n`,
   ),
   toolpath: { feature: new Uint8Array() } as Toolpath,
+  weak: [],
   report: {
     ok: true,
     error: null,

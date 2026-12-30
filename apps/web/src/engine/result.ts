@@ -9,6 +9,7 @@ import {
 } from '@alpaca/formats';
 import type { LiveNumbers, LiveResult } from '../project/store.ts';
 import { num } from '../settings/values.ts';
+import type { Weak, Weakness } from './air.ts';
 import { type Cost, costOf } from './changes.ts';
 import type { Config, SliceResult } from './types.ts';
 
@@ -39,7 +40,7 @@ export interface Summary {
   /** Seconds for each kind of line; only the exact engine knows. */
   kinds: Map<FeatureName, number>;
   supports: boolean;
-  /** What hangs in the air, where supports would hold it. */
+  /** What hangs in the air, or stands on next to nothing. */
   hanging: string[];
   warnings: string[];
 }
@@ -77,8 +78,6 @@ export function overAir({ positions: p, feature: f, layerStart, layerZ }: Toolpa
     } else found.push(here);
     last = layer;
   }
-  const text = ([from, to]: [number, number]) =>
-    [...new Set([from, to].map((v) => Number(v.toFixed(1))))].join(' to ');
   // Of many, the largest ones.
   return found
     .sort((a, b) => b.mm - a.mm)
@@ -103,11 +102,51 @@ const HANGING: Record<string, (name: string) => string> = {
   'large overhangs': (name) => `${name} has wide overhangs, which may sag.`,
 };
 
-const hangingIn = (warnings: string[]) =>
-  warnings.flatMap((w) => {
+const WEAK: Record<Weakness, (place: Weak) => string> = {
+  bridge: ({ name, size }) =>
+    `${name} has a bridge of ${Math.round(size)} mm with nothing below it, so it will sag.`,
+  slope: ({ name }) =>
+    `${name} has a surface that rises so little that its walls are printed into the air.`,
+  ledge: ({ name }) => HANGING['floating cantilever'](name),
+  foot: ({ name, size }) =>
+    `${name} touches the bed with only ${Math.max(1, Math.round(size))} mm², so it may come off.`,
+};
+
+/** What the engine says, and what it doesn't know. */
+function hangingIn(warnings: string[], weak: Weak[]): string[] {
+  const told = new Set<string>();
+  const theirs = warnings.flatMap((w) => {
     const [, name, what] = HANGS.exec(w) ?? [];
-    return what ? [HANGING[what](name)] : [];
+    if (!what) return [];
+    told.add(name);
+    return [HANGING[what](name)];
   });
+  // Both know when something sticks out. Once is enough.
+  const ours = weak.filter((p) => p.what !== 'ledge' || !told.has(p.name));
+  return [...new Set([...theirs, ...ours.map((place) => WEAK[place.what](place))])];
+}
+
+const KIND: Record<Weakness, string> = {
+  bridge: 'long bridge',
+  slope: 'shallow slope',
+  ledge: 'sticks out',
+  foot: 'small foot',
+};
+
+const text = ([from, to]: [number, number]) =>
+  [...new Set([from, to].map((v) => Number(v.toFixed(1))))].join(' to ');
+
+/** The places that something hangs or stands on, for agents. */
+export const whereWeak = ({ weak, toolpath }: SliceResult) =>
+  weak.length
+    ? weak.slice(0, 8).map(({ what, name, x, y, z }) => ({
+        what: KIND[what],
+        object: name,
+        height_mm: text(z),
+        x_mm: text(x),
+        y_mm: text(y),
+      }))
+    : overAir(toolpath);
 
 const TOWER = 'Prime tower';
 
@@ -158,7 +197,7 @@ export function summarize(result: SliceResult, config: Config): Summary {
     },
     kinds: kindsOf(seconds.roles, seconds.travel),
     supports: result.toolpath.feature.includes(FEATURES.indexOf('Support')),
-    hanging: hangingIn(warnings),
+    hanging: hangingIn(warnings, result.weak),
     warnings: warnings.filter((w) => !HANGS.test(w)),
   };
   cache.set(result, s);

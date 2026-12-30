@@ -290,7 +290,11 @@ describe.skipIf(!existsSync(join(pub, 'engine/schema.json')))('view_plate', () =
     const key = jobKey(app().project, 'p1');
     set({
       results: {
-        p1: { key, error: null, exact: { report, toolpath, gcode: new Uint8Array() } } as any,
+        p1: {
+          key,
+          error: null,
+          exact: { report, toolpath, weak: [], gcode: new Uint8Array() },
+        } as any,
       },
     });
     const before = await look();

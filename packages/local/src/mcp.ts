@@ -8,7 +8,8 @@
  * that programs with MCP Apps show in the conversation.
  */
 import { randomBytes } from 'node:crypto';
-import { basename } from 'node:path';
+import { writeFile } from 'node:fs/promises';
+import { basename, join } from 'node:path';
 import {
   EXTENSION_ID as APPS,
   getUiCapability,
@@ -42,8 +43,10 @@ export interface Surroundings {
   studio: Studio | null;
   /** Printers are set up on this computer. */
   printers(): boolean;
-  /** An empty folder for a file that Bambu Studio opens. */
+  /** An empty folder for a file that another program opens. */
   folder(): Promise<string>;
+  /** Opens a file in the program that the user has for it. False where there is no screen. */
+  open?(path: string): boolean;
   /** Nobody sees the page that agents work in. */
   headless?: boolean;
   /** The view of the plate, as a page in one file. */
@@ -260,7 +263,21 @@ class Views {
 }
 const views = new Views();
 
-const showPlate: Tool['run'] = async ({ plate }, told, s) => {
+/** A picture as a file, for a user whose program only shows it to the agent. */
+async function filed(picture: Content, plate: unknown, s: Surroundings): Promise<string | null> {
+  if (picture.type !== 'image') return null;
+  const ending = picture.mimeType === 'image/png' ? 'png' : 'jpg';
+  try {
+    const path = join(await s.folder(), `plate-${Number(plate) || 1}.${ending}`);
+    await writeFile(path, Buffer.from(picture.data, 'base64'));
+    return path;
+  } catch {
+    // The agent still has the picture itself.
+    return null;
+  }
+}
+
+const showPlate: Tool['run'] = async ({ plate, in_window }, told, s) => {
   // A tab that has been open for a while may not know this yet. Then there is only the picture.
   const {
     data = null,
@@ -272,20 +289,31 @@ const showPlate: Tool['run'] = async ({ plate }, told, s) => {
   }).catch((e: Error) => (e.message.startsWith('There is no command') ? {} : Promise.reject(e)));
   const buttons = ['save_file', ...(s.studio ? ['open_in_bambu_studio'] : [])];
   const view = s.view && data !== null;
+  // Not every program that shows views says so. Then the agent gets to see both.
+  const { picture } =
+    !view || !told.shows || in_window
+      ? pictureOf(await ask(s, told, { name: 'take_picture', input: { plate } }))
+      : {};
+  // With a window, the user has the plate before them anyway.
+  const file = picture && s.headless ? await filed(picture, said.plate ?? plate, s) : null;
+  const opened = !!in_window && !!file && !!s.open?.(file);
+  const help = file
+    ? 'where the picture is as a file, and offer to open it for them: that is this tool with `in_window`. Or offer to save the plate.'
+    : 'offer to save it so that they can look for themselves.';
   const answer = say({
     ...(view ? { ...views.keep(data, { plate: said.plate, state }), buttons } : {}),
     ...said,
-    ...(told.shows
+    ...(file ? { picture_file: file } : {}),
+    ...(in_window ? { opened } : {}),
+    ...(told.shows || opened
       ? {}
       : {
-          note: 'Your program may not show this to the user. Then tell them what is on it, and offer to save it so that they can look for themselves.',
+          note: in_window
+            ? 'The picture couldn’t be opened here. Tell the user where the file is.'
+            : `Your program may not show this to the user. Then tell them what is on it, and ${help}`,
         }),
   });
-  // Not every program that shows views says so. Then the agent gets to see both.
-  if (!view || !told.shows) {
-    const { picture } = pictureOf(await ask(s, told, { name: 'take_picture', input: { plate } }));
-    answer.content.push(picture);
-  }
+  if (picture) answer.content.push(picture);
   return answer;
 };
 
@@ -353,6 +381,31 @@ const runCommands: Tool['run'] = async ({ steps: given }, told, s) => {
   return end(steps.length);
 };
 
+/**
+ * Programs cut a description that is longer than about 2000 characters, and nobody learns what was
+ * behind that. So only what nearly every plate needs is there with its input. Of the others there are the
+ * names, and describe_commands has the rest.
+ */
+const USUAL = [
+  'find_settings',
+  'change_settings',
+  'choose_printer',
+  'choose_quality',
+  'set_filament',
+  'lay_flat',
+  'rotate_objects',
+  'duplicate_objects',
+  'arrange_objects',
+  'strengthen',
+  'slice',
+  'show_layers',
+  'undo',
+  'new_project',
+];
+const nameIn = (line: string) => line.slice(0, line.indexOf('('));
+const usual = USUAL.map((name) => list.commands.find((line) => nameIn(line) === name)!);
+const others = list.commands.map(nameIn).filter((name) => !USUAL.includes(name));
+
 const TOOLS: Tool[] = [
   {
     name: 'open_model',
@@ -388,7 +441,7 @@ const TOOLS: Tool[] = [
   {
     name: 'run_commands',
     title: 'Work in the slicer',
-    description: `Runs commands in the slicer, one after the other, and returns what each one says. Put all that belongs together into one call. Stops at the first one that fails. The user sees every step and can undo it. ? marks what may be left out, [] a list, {} an object, [3] three numbers. Lengths are in mm. Front, left and so on are as things stand on the plate now. When a name doesn’t explain itself, ask describe_commands first. take_picture works as a step, too.\n\n${list.commands.join('\n')}`,
+    description: `Runs commands in the slicer, one after the other, and returns what each one says. Put all that belongs together into one call. Stops at the first one that fails. The user sees every step and can undo it. ? marks what may be left out, [] a list, {} an object, [3] three numbers. Lengths are in mm. Front, left and so on are as things stand on the plate now. take_picture works as a step, too.\n\n${usual.join('\n')}\n\nThere are more. Ask describe_commands for their input before you use one: ${others.join(', ')}`,
     input: {
       steps: {
         type: 'array',
@@ -576,6 +629,20 @@ const UNSEEN: Record<string, (tool: Tool) => Partial<Tool>> = {
         description: from.description.replace(/ “user”.*?sees\./, ''),
       },
       ...input,
+    },
+  }),
+  show_plate: ({ description, input }) => ({
+    description: description.replace(
+      'you get a picture, which the user may not see.',
+      'you get a picture, which the user may not see, and the file that it is in. `in_window` opens that for them.',
+    ),
+    input: {
+      ...input,
+      in_window: {
+        type: 'boolean',
+        description:
+          'Opens a picture of the plate in the user’s own program for pictures. Only when your program can’t show the plate and the user wants to see it',
+      },
     },
   }),
   start_print: () => ({

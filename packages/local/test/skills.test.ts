@@ -33,19 +33,19 @@ const commands = new Map<string, Input>(
   }),
 );
 
-/** All tools there are, as with printers and Bambu Studio on this computer. */
+/** All tools there are, as with printers and Bambu Studio on this computer, with a window or without. */
 const tools = new Map<string, Input>();
-{
+for (const headless of [false, true]) {
   const { Client, InMemoryTransport } = await import('@modelcontextprotocol/client');
   const way = { call: async () => ({ result: {}, page: 'one' }), greet: () => () => {} };
-  const world = { way, studio: { open: async () => {} }, printers: () => true };
+  const world = { way, studio: { open: async () => {} }, printers: () => true, headless };
   const server = createServer({ ...world, folder: async () => '/a/folder' }, () => {});
   const [ours, theirs] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: 'test', version: '1.0.0' });
   await Promise.all([server.connect(theirs), client.connect(ours)]);
   for (const { name, inputSchema } of (await client.listTools()).tools)
     tools.set(name, {
-      all: Object.keys(inputSchema.properties ?? {}),
+      all: [...(tools.get(name)?.all ?? []), ...Object.keys(inputSchema.properties ?? {})],
       needed: [...(inputSchema.required ?? [])],
     });
   await client.close();
