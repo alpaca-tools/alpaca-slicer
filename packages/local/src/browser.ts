@@ -4,7 +4,7 @@
  */
 import { type ChildProcess, spawn } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { basename, isAbsolute, join, posix, win32 } from 'node:path';
 
@@ -179,9 +179,11 @@ wait $browser; code=$?
 # A signal ends the waiting, but not yet the browser.
 while kill -0 $browser; do wait $browser; code=$?; done
 kill $line
-for _ in 1 2 3 4 5 6 7 8 9 10; do rm -rf "$profile" && exit $code; sleep 0.2; done
-# Its helpers may write a while longer. Nobody has to wait for that.
-(for _ in $(seq 60); do rm -rf "$profile" && break; sleep 0.5; done) >/dev/null 3<&- 4>&- &
+for _ in 1 2 3 4 5 6 7 8 9 10; do rm -rf "$profile" && break; sleep 0.2; done
+# Its helpers may write a while longer. The one for the network saves what it knows a moment after the
+# browser has ended, and makes the folder anew when it is gone by then. So the folder is taken away
+# again and again for half a minute. Nobody has to wait for that.
+(for _ in $(seq 60); do sleep 0.5; rm -rf "$profile"; done) >/dev/null 3<&- 4>&- &
 exit $code
 `;
 
@@ -211,13 +213,21 @@ const isRunning = (pid: number) => {
   }
 };
 
+/** Whether a folder has been left alone for so long that nothing can still be starting in it. */
+const isOld = async (path: string) => {
+  const changed = (await stat(path).catch(() => null))?.mtimeMs ?? Date.now();
+  return Date.now() - changed > 3_600_000;
+};
+
 /** Takes away what is left of those that were ended before they could do it themselves. */
 async function tidy(folder: string) {
   for (const name of await readdir(folder).catch(() => [])) {
     if (!name.startsWith(PROFILE)) continue;
-    const owner = Number(await readFile(join(folder, name, OWNER), 'utf8').catch(() => 0));
-    if (owner && !isRunning(owner))
-      await rm(join(folder, name), { recursive: true, force: true }).catch(() => {});
+    const path = join(folder, name);
+    const owner = Number(await readFile(join(path, OWNER), 'utf8').catch(() => 0));
+    // It has none when it came back after it was taken away, but also for a moment when it is new.
+    if (owner ? !isRunning(owner) : await isOld(path))
+      await rm(path, { recursive: true, force: true }).catch(() => {});
   }
 }
 

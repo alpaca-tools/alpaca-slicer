@@ -5,6 +5,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -153,6 +154,39 @@ describe.skipIf(process.platform === 'win32')('a browser', () => {
     await vi.waitFor(() => expect(existsSync(profile)).toBe(false), 20_000);
   });
 
+  it('takes the profile away again when a helper of it makes it anew', async () => {
+    const [ready, anew] = [join(dir, 'ready'), join(dir, 'anew')];
+    const helper = `
+      const { existsSync, mkdirSync, writeFileSync } = require('node:fs');
+      const profile = process.argv[1];
+      writeFileSync(${JSON.stringify(ready)}, '');
+      const look = setInterval(() => {
+        if (existsSync(profile)) return;
+        clearInterval(look);
+        // By then, nobody waits for the browser any more.
+        setTimeout(() => {
+          mkdirSync(profile + '/Default', { recursive: true });
+          writeFileSync(${JSON.stringify(anew)}, profile);
+        }, 1000);
+      }, 10);
+      setTimeout(() => process.exit(), 10_000);`;
+    const program = script(
+      'late-browser',
+      `const profile = process.argv.find((a) => a.startsWith('--user-data-dir=')).split('=')[1];
+      const how = { detached: true, stdio: 'ignore' };
+      require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(helper)}, profile], how).unref();
+      // It ends once the helper is at work.
+      setInterval(() => require('node:fs').existsSync(${JSON.stringify(ready)}) && process.exit(), 10);`,
+    );
+    await (await openUnseen('x', program)).ended;
+    const profile = await vi.waitFor(() => {
+      const made = readFileSync(anew, 'utf8');
+      expect(made).toContain('alpaca-browser-');
+      return made;
+    }, 10_000);
+    await vi.waitFor(() => expect(existsSync(profile)).toBe(false), 10_000);
+  });
+
   it('takes away what others have left, but not what is in use', async () => {
     const before = process.env.TMPDIR;
     const tmp = join(dir, 'tmp');
@@ -162,6 +196,10 @@ describe.skipIf(process.platform === 'win32')('a browser', () => {
       writeFileSync(join(tmp, `alpaca-browser-${name}`, 'alpaca-owner'), String(pid));
     }
     mkdirSync(join(tmp, 'something-else'));
+    // Without an owner: one that has just been made, and one that came back long ago.
+    for (const name of ['new', 'old']) mkdirSync(join(tmp, `alpaca-browser-${name}`));
+    const longAgo = new Date(Date.now() - 2 * 3_600_000);
+    utimesSync(join(tmp, 'alpaca-browser-old'), longAgo, longAgo);
     process.env.TMPDIR = tmp;
     try {
       await (await openUnseen('x', script('ends', ''))).ended;
@@ -171,6 +209,8 @@ describe.skipIf(process.platform === 'win32')('a browser', () => {
     }
     expect(existsSync(join(tmp, 'alpaca-browser-gone'))).toBe(false);
     expect(existsSync(join(tmp, 'alpaca-browser-used'))).toBe(true);
+    expect(existsSync(join(tmp, 'alpaca-browser-old'))).toBe(false);
+    expect(existsSync(join(tmp, 'alpaca-browser-new'))).toBe(true);
     expect(existsSync(join(tmp, 'something-else'))).toBe(true);
   });
 
