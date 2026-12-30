@@ -80,7 +80,8 @@ function leftOver(folder: string, since: number) {
     return [root, ...readdirSync(root, { recursive: true }).map((f) => join(root, String(f)))].map(
       (path) => {
         const s = lstatSync(path, { throwIfNoEntry: false });
-        const what = s ? `${s.size} B, ${Math.round(s.mtimeMs - since)} ms after the end` : 'gone';
+        const when = s && Math.round(s.mtimeMs - since);
+        const what = s ? `${s.size} B, written ${when} ms after the wait began` : 'gone';
         return `${path.slice(join(folder, 'tmp').length + 1)} (${what})`;
       },
     );
@@ -88,7 +89,7 @@ function leftOver(folder: string, since: number) {
   const all = execFileSync('ps', ['-A', '-o', 'pid,ppid,pgid,etime,stat,args'], {
     encoding: 'utf8',
   });
-  const runs = all.split('\n').filter((line) => /alpaca-|chrom|crashpad/i.test(line));
+  const runs = all.split('\n').filter((line) => /alpaca-browser-|chrom|crashpad/i.test(line));
   return ['Left over:', ...files, 'Still running:', ...runs.map((line) => line.slice(0, 400))].join(
     '\n',
   );
