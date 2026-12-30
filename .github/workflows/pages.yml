@@ -1,5 +1,6 @@
 # Puts the app on GitHub Pages once CI has passed on main, or when started by hand. It needs Pages to
-# be switched on in the repository settings with "GitHub Actions" as the source.
+# be switched on in the repository settings with "GitHub Actions" as the source. Where that brings a
+# new version of the program for agents, it makes a release of it.
 name: Pages
 
 on:
@@ -30,12 +31,18 @@ jobs:
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
+    outputs:
+      version: ${{ steps.program.outputs.version }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
+      - id: program
+        run: |
+          version=$(node -p "require('./packages/local/src/site.ts').VERSION")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - id: pages
         uses: actions/configure-pages@v6
       - run: npm ci
@@ -52,3 +59,37 @@ jobs:
           path: apps/web/dist
       - id: deployment
         uses: actions/deploy-pages@v5
+      # The very files that the website has got just now, for the release.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: program
+          path: |
+            apps/web/dist/alpaca-slicer.mcpb
+            apps/web/dist/alpaca-slicer.tgz
+          if-no-files-found: error
+
+  # A release for each version that has none yet, with notes from the pull requests since the last one.
+  # It may write to the repository, so it runs nothing that npm has brought.
+  release:
+    needs: deploy
+    # By hand, this can be started on any branch. Only what is on main gets a release.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    concurrency:
+      group: release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: program
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.deploy.outputs.version }}
+        run: |
+          gh release view "v$VERSION" > /dev/null ||
+            gh release create "v$VERSION" alpaca-slicer.mcpb alpaca-slicer.tgz \
+              --target "$GITHUB_SHA" --title "Alpaca Slicer $VERSION" --generate-notes
