@@ -179,7 +179,9 @@ wait $browser; code=$?
 # A signal ends the waiting, but not yet the browser.
 while kill -0 $browser; do wait $browser; code=$?; done
 kill $line
-for _ in 1 2 3 4 5 6 7 8 9 10; do rm -rf "$profile" && break; sleep 0.2; done
+for _ in 1 2 3 4 5 6 7 8 9 10; do rm -rf "$profile" && exit $code; sleep 0.2; done
+# Its helpers may write a while longer. Nobody has to wait for that.
+(for _ in $(seq 60); do rm -rf "$profile" && break; sleep 0.5; done) >/dev/null 3<&- 4>&- &
 exit $code
 `;
 

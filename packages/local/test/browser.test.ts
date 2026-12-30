@@ -127,6 +127,32 @@ describe.skipIf(process.platform === 'win32')('a browser', () => {
     expect(existsSync(profile)).toBe(false);
   });
 
+  it('leaves nothing behind when a helper of it writes on for a while', async () => {
+    const note = join(dir, 'helped');
+    const helper = `
+      const { writeFileSync } = require('node:fs');
+      const [profile, until] = [process.argv[1], Date.now() + 5000];
+      let n = 0;
+      setInterval(() => {
+        try { writeFileSync(profile + '/' + n++, ''); } catch {}
+        if (Date.now() > until) process.exit();
+      }, 1);`;
+    const program = script(
+      'helped-browser',
+      `const profile = process.argv.find((a) => a.startsWith('--user-data-dir=')).split('=')[1];
+      const how = { detached: true, stdio: 'ignore' };
+      require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(helper)}, profile], how).unref();
+      const { existsSync, writeFileSync } = require('node:fs');
+      writeFileSync(${JSON.stringify(note)}, profile);
+      // It ends once the helper is at work.
+      setInterval(() => existsSync(profile + '/9') && process.exit(), 10);`,
+    );
+    await (await openUnseen('x', program)).ended;
+    const profile = readFileSync(note, 'utf8');
+    expect(profile).toContain('alpaca-browser-');
+    await vi.waitFor(() => expect(existsSync(profile)).toBe(false), 20_000);
+  });
+
   it('takes away what others have left, but not what is in use', async () => {
     const before = process.env.TMPDIR;
     const tmp = join(dir, 'tmp');
