@@ -1,5 +1,14 @@
 /** The slicer without a window: the program as people get it, with a browser of its own that nobody sees. */
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import {
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
@@ -64,6 +73,38 @@ const test = base.extend<{
 const profiles = (folder: string) =>
   readdirSync(join(folder, 'tmp')).filter((name) => name.startsWith('alpaca-browser-'));
 
+/** What is in the profiles that are still there, and what still runs of a browser. */
+function leftOver(folder: string, since: number) {
+  const files = profiles(folder).flatMap((profile) => {
+    const root = join(folder, 'tmp', profile);
+    return [root, ...readdirSync(root, { recursive: true }).map((f) => join(root, String(f)))].map(
+      (path) => {
+        const s = lstatSync(path, { throwIfNoEntry: false });
+        const what = s ? `${s.size} B, ${Math.round(s.mtimeMs - since)} ms after the end` : 'gone';
+        return `${path.slice(join(folder, 'tmp').length + 1)} (${what})`;
+      },
+    );
+  });
+  const all = execFileSync('ps', ['-A', '-o', 'pid,ppid,pgid,etime,stat,args'], {
+    encoding: 'utf8',
+  });
+  const runs = all.split('\n').filter((line) => /alpaca-|chrom|crashpad/i.test(line));
+  return ['Left over:', ...files, 'Still running:', ...runs.map((line) => line.slice(0, 400))].join(
+    '\n',
+  );
+}
+
+/** Waits until no profile is left, and tells what is there when one stays. */
+async function noneLeft(folder: string) {
+  const since = Date.now();
+  try {
+    await expect.poll(() => profiles(folder), { timeout: 15_000 }).toEqual([]);
+  } catch (e) {
+    console.log(leftOver(folder, since));
+    throw e;
+  }
+}
+
 test('an agent slices without a window, and leaves nothing behind', async ({ folder, begin }) => {
   const [client] = await begin();
   const { tools } = await client.listTools();
@@ -94,7 +135,7 @@ test('an agent slices without a window, and leaves nothing behind', async ({ fol
   expect(plate).toMatch(/; wall_loops = 4/);
 
   await client.close();
-  await expect.poll(() => profiles(folder), { timeout: 15_000 }).toEqual([]);
+  await noneLeft(folder);
 });
 
 test('its browser ends with the program, however that ends', async ({ folder, begin }) => {
@@ -102,7 +143,7 @@ test('its browser ends with the program, however that ends', async ({ folder, be
   await use(client, 'get_project');
   expect(profiles(folder)).toHaveLength(1);
   process.kill(transport.pid!, 'SIGKILL');
-  await expect.poll(() => profiles(folder), { timeout: 15_000 }).toEqual([]);
+  await noneLeft(folder);
 });
 
 test('its browser also ends inside of an app that has no Node.js', async ({ folder, begin }) => {
@@ -126,7 +167,7 @@ test('its browser also ends inside of an app that has no Node.js', async ({ fold
   expect(runs()).toBe(true);
   process.kill(transport.pid!, 'SIGKILL');
   await expect.poll(runs).toBe(false);
-  await expect.poll(() => profiles(folder)).toEqual([]);
+  await noneLeft(folder);
 });
 
 test('the chat shows what the slicer has, and saves it', async ({ folder, begin, page }) => {
