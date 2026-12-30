@@ -145,7 +145,7 @@ export interface State {
   /** Null on the website, which reaches neither Bambu Studio nor printers. */
   local: Local | null;
   /** A file on its way to a printer. */
-  sending: { to: string; percent: number } | null;
+  sending: { to: string; percent: number; waiting: number } | null;
   asking: Asking | null;
   agents: Agents;
 }

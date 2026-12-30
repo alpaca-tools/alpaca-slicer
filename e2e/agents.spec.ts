@@ -110,7 +110,7 @@ test('tells how to add the slicer to Claude and other programs', async ({ page, 
   await menu.getByRole('button', { name: 'Copy' }).click();
   await expect(menu.getByRole('button', { name: 'Copied' })).toBeVisible();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(
-    /^claude mcp add -s user alpaca-slicer -- npx -y https:\/\/[\w.]+\/alpaca-slicer\.tgz$/,
+    /^claude mcp add -s user alpaca-slicer -- npx -y --fetch-retries=0 https:\/\/[\w.]+\/alpaca-slicer\.tgz$/,
   );
   await menu.getByRole('switch', { name: 'Without a window' }).click();
   await expect(menu.getByText(/alpaca-slicer\.tgz --headless$/)).toBeVisible();

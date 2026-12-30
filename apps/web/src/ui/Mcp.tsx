@@ -27,10 +27,14 @@ const closed =
 const NAME = 'alpaca-slicer';
 const json = JSON.stringify;
 
-/** How programs start the one that brings them here, or that has a slicer of its own in the background. */
+/**
+ * How programs start the one that brings them here, or that has a slicer of its own in the background.
+ * npx asks the website each time. Without a network it would try again for more than a minute before it
+ * takes the copy that it has.
+ */
 const startOf = (unseen: boolean) => ({
   command: 'npx',
-  args: ['-y', `${SITE}/${NAME}.tgz`, ...(unseen ? ['--headless'] : [])],
+  args: ['-y', '--fetch-retries=0', `${SITE}/${NAME}.tgz`, ...(unseen ? ['--headless'] : [])],
 });
 const lineOf = (unseen: boolean) => {
   const { command, args } = startOf(unseen);

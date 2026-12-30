@@ -14,20 +14,21 @@ A layer needs something below it. Supports give it that, but they cost time and 
 [{ "command": "slice" }]
 ```
 
-With supports off the result may have these:
+The result may have these, with supports on as well. Then it is about places that no support reaches:
 
-- `hanging`: "sticks out with nothing below it", "begins in mid-air" or "wide overhangs".
-- `where`: up to 8 places with `height_mm`, `x_mm` and `y_mm`, the ranges where lines are printed over air.
+- `hanging`: what is wrong, for each object.
+- `where`: up to 8 places with `what`, `object`, `height_mm`, `x_mm` and `y_mm`. For places that only the engine has noticed there are just the ranges where lines are printed over air.
 
-**Beginning in mid-air always fails.** Sticking out fails when it is more than a few mm.
+| `what`          | What it means                                                                           |
+| --------------- | --------------------------------------------------------------------------------------- |
+| `sticks out`    | More than 3 mm into the air, level, or it begins in mid-air. That always fails          |
+| `long bridge`   | More than 30 mm from one side to the other                                              |
+| `shallow slope` | It rises by less than about 25° for more than 8 mm, so each layer lies beside the last  |
+| `small foot`    | The object touches the bed with next to nothing. Turn it, cut a flat foot, add a brim   |
 
-**What it doesn't tell you:**
+**What it leaves to you:** slopes from 25 to 45°, bridges from 10 to 30 mm and small patches get rough below, but the print goes on. Whether that matters depends on where it shows.
 
-- **Wide bridges** aren't reported. 40 mm between two posts comes back clean. Look for `Bridge` in `seconds_by_line_type`.
-- **Shallow slopes** aren't reported either: a bowl that rises by only 17° slices without a word, though its walls are drawn into the air. A sign is much `Overhang wall`.
-- **With supports on nothing is reported at all**, not even places that you have left out yourself.
-
-So test it. Automatic supports go wherever a slope is flatter than `support_threshold_angle` (30° above the bed in the presets):
+To see all places that are flatter than a certain angle, try supports. The automatic ones go wherever a slope is flatter than `support_threshold_angle` (30° above the bed in the presets):
 
 ```json
 [
@@ -87,7 +88,7 @@ Try the large flat sides, and also `orient_objects`, and compare `print_time`, `
 
 - `tree(auto)`, the usual one, touches the model little and needs less filament. For figures and round shapes.
 - `normal(auto)` stands straight below. For wide, level undersides, which it holds more evenly.
-- `support_on_build_plate_only` keeps supports from standing on the model, so there are no marks on top surfaces. What can only be reached from the model stays without support then, and **nobody tells you**. Look at the layers.
+- `support_on_build_plate_only` keeps supports from standing on the model, so there are no marks on top surfaces. What can only be reached from the model stays without support then. Look whether `hanging` still has something.
 - `support_threshold_angle`: 30 is good for PLA, 40 for PETG or a clean underside, 20 for as little as possible.
 - `support_critical_regions_only` (only automatic trees) holds up what begins in the air and what sticks out, and leaves slopes alone.
 - For one object of several, give `"object"` beside `settings`. Supports can't be set for a part of an object; use the marks below for that.
@@ -145,7 +146,7 @@ Better than automatic when only one or two places hang, or when supports would t
 
 Whether supports come by themselves is in `support_type`: `(auto)` or `(manual)`. In `(manual)` only marks and enforcers count, on all objects. `reset_settings` without `keys` switches supports off again, and then marks do nothing until `enable_support` is on.
 
-**After every change of this kind look at the layers.** A place that you have left out isn't reported.
+**After every change of this kind slice again and read `hanging`.** It has the places that you have left out and that won't hold. For those that only get rough look at the layers.
 
 ## 5. Bridges
 

@@ -42,14 +42,15 @@ browser, with all of its settings.
 
 ## Add it to your agent
 
-|                                      |                                                                                                         |
-| ------------------------------------ | ------------------------------------------------------------------------------------------------------- |
-| **Claude app**                       | [Download the extension](https://slicer.alpacatools.org/alpaca-slicer.mcpb), open it and choose Install |
-| **Claude Code**                      | `claude mcp add -s user alpaca-slicer -- npx -y https://slicer.alpacatools.org/alpaca-slicer.tgz`       |
-| **VS Code, Grok Build** (was Cursor) | **Add MCP** at the top right of [the slicer](https://slicer.alpacatools.org/), then a click             |
-| **Others**                           | `npx -y https://slicer.alpacatools.org/alpaca-slicer.tgz` as a local server (stdio)                     |
+|                                      |                                                                                                                     |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------- |
+| **Claude app**                       | [Download the extension](https://slicer.alpacatools.org/alpaca-slicer.mcpb), open it and choose Install             |
+| **Claude Code**                      | `claude mcp add -s user alpaca-slicer -- npx -y --fetch-retries=0 https://slicer.alpacatools.org/alpaca-slicer.tgz` |
+| **VS Code, Grok Build** (was Cursor) | **Add MCP** at the top right of [the slicer](https://slicer.alpacatools.org/), then a click                         |
+| **Others**                           | `npx -y --fetch-retries=0 https://slicer.alpacatools.org/alpaca-slicer.tgz` as a local server (stdio)               |
 
-All but the Claude app need [Node.js](https://nodejs.org) 20 or newer.
+All but the Claude app need [Node.js](https://nodejs.org) 20 or newer. `--fetch-retries=0` lets the program start in
+seconds when there is no network, with the copy that `npx` has. Without it, that takes more than a minute.
 
 ### Get a new version
 
@@ -88,7 +89,8 @@ window**. On Linux without a screen, like on a server or in a container, it work
   `save_file` saves the plate or the project, and never replaces a file. `open_in_bambu_studio` opens the plate there.
 - **A view of the plate**, right in the conversation. Where the program has
   [MCP Apps](https://github.com/modelcontextprotocol/ext-apps), `show_plate` lets you turn the plate, go through its
-  layers and save it. Elsewhere your agent gets a picture.
+  layers and save it. Elsewhere your agent gets a picture. Without a window, that is a file as well, and your agent can
+  open it for you.
 - **Skills** that say how to do things well: slicing a model from start to end, making parts stronger, supports and
   overhangs, printing in colours, and fine-tuning the quality. They come over MCP. Programs that don't know skills
   yet read them with `get_guide`.

@@ -183,8 +183,14 @@ export function Actions() {
           style={{ '--done': `${sending.percent}%` } as React.CSSProperties}
         >
           Saving on {sending.to}, {sending.percent} %
+          {sending.waiting > 0 && `, ${sending.waiting} more waiting`}
         </output>
-        <button type="button" className="primary more" title="Stop" onClick={stopSending}>
+        <button
+          type="button"
+          className="primary more"
+          title={sending.waiting > 0 ? 'Stop all' : 'Stop'}
+          onClick={stopSending}
+        >
           ×
         </button>
       </div>

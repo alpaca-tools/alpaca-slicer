@@ -198,6 +198,52 @@ test('saves two plates that are wanted at once', async ({ page, bench }) => {
   expect(layers).toEqual(['100', '25']);
 });
 
+test('stops the files that wait as well', async ({ page, bench }) => {
+  await start(page);
+  await open(page, cube());
+  await sliced(page);
+  bench.slow = true;
+  const save = () =>
+    run(page, 'save_to_printer', { printer: 'a1' }).then(
+      () => 'saved',
+      (e: Error) => e.message,
+    );
+  const all = [save(), save(), save()];
+  await expect(page.getByText('Saving on a1, 40 %, 2 more waiting')).toBeVisible();
+  await page.getByTitle('Stop all').click();
+  for (const how of await Promise.all(all)) expect(how).toContain('Cancelled');
+  await expect(page.getByRole('button', { name: 'Open in Bambu Studio' })).toBeVisible();
+  expect(bench.cards.size).toBe(0);
+  // The next one goes as if nothing had been.
+  bench.slow = false;
+  expect(await save()).toBe('saved');
+  expect(bench.cards.size).toBe(1);
+});
+
+test('calls off one that waits at once, and leaves the others alone', async ({ page, bench }) => {
+  await start(page);
+  await open(page, cube());
+  await sliced(page);
+  bench.slow = true;
+  const first = run(page, 'save_to_printer', { printer: 'a1' });
+  await expect(page.getByText('Saving on a1, 40 %')).toBeVisible();
+  // As when an agent doesn't want it any more, which only a signal can say.
+  const second = page.evaluate(async () => {
+    const stop = new AbortController();
+    const { alpaca } = window as any;
+    const work = alpaca.run('save_to_printer', { printer: 'a1' }, { signal: stop.signal });
+    setTimeout(() => stop.abort(), 500);
+    return work.catch((e: Error) => e.message);
+  });
+  await expect(page.getByText('1 more waiting')).toBeVisible();
+  expect(await second).toBe('Cancelled');
+  await expect(page.getByText('Saving on a1, 40 %')).toBeVisible();
+  await expect(page.getByText('more waiting')).toHaveCount(0);
+  bench.arrive!();
+  expect(await first).toMatchObject({ saved: 'cube.gcode.3mf' });
+  expect(bench.cards.size).toBe(1);
+});
+
 test('knows what is loaded', async ({ page }) => {
   await start(page);
   await open(page, cube());

@@ -10,6 +10,8 @@ import type {
   Usage,
 } from '@alpaca/formats';
 
+import type { Weak } from './air.ts';
+
 export type { PlateGcode, SliceInfo, SliceStats } from '@alpaca/formats';
 
 /** Orca's own spelling of a value; lists hold one entry per filament, extruder or nozzle variant. */
@@ -56,6 +58,8 @@ export interface SliceResult {
   gcode: Uint8Array;
   toolpath: Toolpath;
   report: SliceReport;
+  /** Where it is likely to fail. */
+  weak: Weak[];
 }
 
 export type OptionType =
@@ -117,7 +121,7 @@ export type Request =
 
 export type Reply =
   | { type: 'progress'; id: number; percent: number; message: string }
-  | { type: 'slice'; id: number; gcode: Uint8Array; toolpath: Toolpath; report: SliceReport }
+  | ({ type: 'slice'; id: number } & SliceResult)
   | { type: 'orient'; id: number; rotation: number[] }
   | { type: 'tool'; id: number; result: any; meshes: Mesh[] }
   | {

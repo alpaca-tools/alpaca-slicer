@@ -1,4 +1,4 @@
-import { FEATURES, IDENTITY, parseGcode } from '@alpaca/formats';
+import { FEATURES, IDENTITY, type Mesh, parseGcode } from '@alpaca/formats';
 import { layersOf } from '@alpaca/live';
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -8,17 +8,18 @@ import {
   loadEngine,
   runSlice,
 } from '../../../scripts/node-engine.ts';
+import { weakPlaces } from '../src/engine/air.ts';
 import { type EngineModule, tool } from '../src/engine/core.ts';
 import { jobFor } from '../src/engine/job.ts';
 import { endsOf, endsOn } from '../src/engine/layers.ts';
-import { overAir, summarize } from '../src/engine/result.ts';
+import { overAir, summarize, whereWeak } from '../src/engine/result.ts';
 import type { SliceResult } from '../src/engine/types.ts';
 import { placedAt } from '../src/project/frame.ts';
 import { addMesh, getMesh, partOnPlate } from '../src/project/meshes.ts';
-import { shapeMesh } from '../src/project/shapes.ts';
+import { ringMesh, shapeMesh } from '../src/project/shapes.ts';
 import { filled } from '../src/project/spots.ts';
 import { emptyProject } from '../src/project/store.ts';
-import type { Item, Part, Project } from '../src/project/types.ts';
+import type { Item, Part, Project, Vec3 } from '../src/project/types.ts';
 import { bored, itemOf, round, square } from './bodies.ts';
 
 /** Where a filament is laid down inside of a square on the bed. */
@@ -198,17 +199,20 @@ describe.skipIf(!hasEngine())('the engine', () => {
     expect(ring(11, 18)).toBeLessThan(0.3);
   });
 
+  const partOf = (id: string, mesh: Mesh, x = 0, z = 0, type: Part['type'] = 'part'): Part => ({
+    id,
+    name: id,
+    type,
+    mesh: addMesh(mesh),
+    matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, 0, z, 1],
+    settings: {},
+    paint: {},
+  });
+  const box = (id: string, size: Vec3, x: number, z: number, type?: Part['type']) =>
+    partOf(id, shapeMesh('box', size), x, z, type);
+
   it('says what hangs in the air, and at which height', async () => {
     const { schema, catalog } = loadCatalog();
-    const box = (id: string, size: [number, number, number], x: number, z: number): Part => ({
-      id,
-      name: id,
-      type: 'part',
-      mesh: addMesh(shapeMesh('box', size)),
-      matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, 0, z, 1],
-      settings: {},
-      paint: {},
-    });
     const gallows: Item = {
       id: 'a',
       name: 'Gallows',
@@ -228,7 +232,7 @@ describe.skipIf(!hasEngine())('the engine', () => {
       const { report, gcode } = await runSlice(engine, job);
       const toolpath = parseGcode(gcode!);
       const { hanging, warnings } = summarize(
-        { report, gcode, toolpath } as SliceResult,
+        { report, gcode, toolpath, weak: weakPlaces(toolpath, job) } as SliceResult,
         job.config,
       );
       return { hanging, warnings, at: overAir(toolpath) };
@@ -246,6 +250,105 @@ describe.skipIf(!hasEngine())('the engine', () => {
       y: [expect.closeTo(123.2, 0), expect.closeTo(132.8, 0)],
     });
     expect((await told({ enable_support: '1' })).hanging).toEqual([]);
+  });
+
+  describe('finds what the engine doesn’t say', () => {
+    const { schema, catalog } = loadCatalog();
+    const setup = defaultSetup(schema, catalog);
+    const table = (gap: number) => [
+      box('left', [10, 10, 20], -(gap / 2 + 5), 10),
+      box('right', [10, 10, 20], gap / 2 + 5, 10),
+      box('top', [gap + 20, 10, 4], 0, 22),
+    ];
+    /** On a foot, with walls that rise by so many degrees. */
+    const bowl = (degrees: number) => {
+      const up = 15 * Math.tan((degrees * Math.PI) / 180);
+      const rings: Array<[number, number]> = [
+        [10, 0],
+        [10, 3],
+        [25, 3 + up],
+        [25, 5 + up],
+      ];
+      return [partOf('bowl', ringMesh(rings, 96))];
+    };
+    const arm = [box('post', [10, 10, 24], 0, 12), box('arm', [25, 10, 4], 17.5, 22)];
+    const ball = (size: number) => [
+      partOf('ball', shapeMesh('sphere', [size, size, size]), 0, size / 2),
+    ];
+    const body = (name: string, parts: Part[], x = 128): Item => ({
+      ...itemOf(shapeMesh('box', [1, 1, 1]), { id: name, name, position: [x, 128, 0] }),
+      parts,
+    });
+    const supports = { enable_support: '1' };
+    const noBrim = { brim_type: 'no_brim' };
+    const told = async (items: Item[], changes: Record<string, string> = {}) => {
+      const process = { ...setup.process, changes };
+      const project: Project = { ...emptyProject(), ...setup, process, items };
+      const job = jobFor(project, 'p1', schema, catalog);
+      const { report, gcode } = await runSlice(engine, job);
+      const toolpath = parseGcode(gcode!);
+      const weak = weakPlaces(toolpath, job, report.stats!.sliceInfo);
+      const result = { report, gcode, toolpath, weak } as SliceResult;
+      return { ...summarize(result, job.config), where: whereWeak(result) };
+    };
+
+    it.each([
+      ['a wide bridge', table(40), {}, /^It has a bridge of 40 mm/],
+      ['a shallow slope', bowl(17), {}, /^It has a surface that rises so little/],
+      ['a ball on a point', ball(40), noBrim, /^It touches the bed with only 11 mm²/],
+      [
+        'a bridge that supports leave out',
+        [...table(40), box('no', [44, 14, 22], 0, 11, 'support_blocker')],
+        supports,
+        /^It has a bridge of 40 mm/,
+      ],
+      [
+        'an arm that supports leave out',
+        [...arm, box('no', [30, 14, 22], 21, 11, 'support_blocker')],
+        supports,
+        /^Something on It sticks out/,
+      ],
+    ] as Array<[string, Part[], Record<string, string>, RegExp]>)('like %s', async (...args) => {
+      const [, parts, changes, says] = args;
+      const { hanging, where } = await told([body('It', parts)], changes);
+      expect(hanging[0]).toMatch(says);
+      expect(where[0]).toMatchObject({ object: 'It', x_mm: expect.stringMatching(/ to /) });
+    });
+
+    it.each([
+      ['a short bridge', table(20), {}],
+      ['a bridge on supports', table(40), supports],
+      ['a steeper slope', bowl(35), {}],
+      ['a shallow slope on trees', bowl(17), supports],
+      [
+        'a shallow slope on straight supports',
+        bowl(17),
+        { ...supports, support_type: 'normal(auto)' },
+      ],
+      ['a ball that supports hold', ball(40), supports],
+      ['a small ball with a brim', ball(12), {}],
+      ['a box', [box('box', [20, 20, 20], 0, 10)], {}],
+      ['a thin wall', [box('wall', [60, 1.2, 30], 0, 15)], {}],
+    ] as Array<[string, Part[], Record<string, string>]>)('but not %s', async (...args) => {
+      const [, parts, changes] = args;
+      expect((await told([body('It', parts)], changes)).hanging).toEqual([]);
+    });
+
+    it('for each object, and only once', async () => {
+      const { hanging, where } = await told([body('Arm', arm, 60), body('Table', table(40), 160)]);
+      expect(hanging).toEqual([
+        'Something on Arm sticks out with nothing below it, so it will sag.',
+        'Table has a bridge of 40 mm with nothing below it, so it will sag.',
+      ]);
+      expect(where).toHaveLength(2);
+      expect(where).toContainEqual({
+        what: 'long bridge',
+        object: 'Table',
+        height_mm: '20.2',
+        x_mm: '140 to 180',
+        y_mm: '123.2 to 132.8',
+      });
+    });
   });
 
   describe('with layers that follow the shape', () => {

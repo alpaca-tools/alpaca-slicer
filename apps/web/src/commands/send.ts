@@ -76,27 +76,54 @@ const missing = (needs: Need[], status: Status) => {
   return [...new Set(needs.filter((_, i) => !found[i]).map((n) => n.type))];
 };
 
-let sending: AbortController | null = null;
-export const stopSending = () => sending?.abort();
-/** Files go to a printer one after the other. */
+/** Files go to a printer one after the other. The first of these is on its way, the others wait. */
+const line = new Set<AbortController>();
 let queue: Promise<unknown> = Promise.resolve();
+/** Stops the file that is on its way, and all that wait behind it. */
+export const stopSending = () => {
+  for (const one of line) one.abort();
+};
 
-function send(printer: string, file: string, bytes: Uint8Array, signal?: AbortSignal) {
-  const turn = queue.then(() => sendNow(printer, file, bytes, signal));
+/** What shows of the line, once a file is on its way. */
+const showWaiting = () => {
+  const { sending } = app();
+  if (sending) set({ sending: { ...sending, waiting: line.size - 1 } });
+};
+
+async function send(printer: string, file: string, bytes: Uint8Array, signal?: AbortSignal) {
+  signal?.throwIfAborted();
+  const own = new AbortController();
+  const stop = () => own.abort();
+  signal?.addEventListener('abort', stop, { once: true });
+  line.add(own);
+  showWaiting();
+  let waits = true;
+  const turn = queue.then(() => {
+    if (own.signal.aborted) throw new Error('Cancelled');
+    waits = false;
+    return sendNow(printer, file, bytes, own.signal);
+  });
   queue = turn.catch(() => {});
-  return turn;
+  // What only waits doesn't have to wait for the end of the others to be called off.
+  const calledOff = new Promise<never>((_, reject) => {
+    own.signal.addEventListener('abort', () => waits && reject(new Error('Cancelled')));
+  });
+  try {
+    return await Promise.race([turn, calledOff]);
+  } finally {
+    signal?.removeEventListener('abort', stop);
+    line.delete(own);
+    showWaiting();
+  }
 }
 
-async function sendNow(printer: string, file: string, bytes: Uint8Array, signal?: AbortSignal) {
-  signal?.throwIfAborted();
-  sending = new AbortController();
-  signal?.addEventListener('abort', stopSending, { once: true });
-  const progress = (percent: number) => set({ sending: { to: printer, percent } });
+async function sendNow(printer: string, file: string, bytes: Uint8Array, signal: AbortSignal) {
+  const progress = (percent: number) =>
+    set({ sending: { to: printer, percent, waiting: line.size - 1 } });
   progress(0);
   try {
-    return await saveOnCard(printer, file, bytes, progress, sending.signal);
+    return await saveOnCard(printer, file, bytes, progress, signal);
   } finally {
-    sending = null;
     set({ sending: null });
   }
 }

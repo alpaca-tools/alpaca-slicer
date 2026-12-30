@@ -35,6 +35,17 @@ export const doorsOf = (home: Home, agents: Agents, giveWay: () => boolean): Doo
   giveWay,
 });
 
+/** Starts something and leaves it alone. */
+function start(program: string, args: string[], screen: Record<string, string | undefined> = {}) {
+  spawn(program, args, {
+    stdio: 'ignore',
+    detached: true,
+    env: { ...process.env, ...screen },
+  })
+    .on('error', () => {})
+    .unref();
+}
+
 export function openInBrowser(address: string): undefined {
   // As other programs do it, for those who don't want windows to open.
   if (process.env.BROWSER === 'none') return;
@@ -44,11 +55,14 @@ export function openInBrowser(address: string): undefined {
       : process.platform === 'win32'
         ? ['cmd', '/c', 'start', address]
         : ['xdg-open', address];
-  spawn(program, args, {
-    stdio: 'ignore',
-    detached: true,
-    env: { ...process.env, ...screenOf() },
-  })
-    .on('error', () => {})
-    .unref();
+  start(program, args, screenOf() ?? {});
+}
+
+/** Opens a file in the program that the user has for it. False where nobody would see that. */
+export function openFile(path: string): boolean {
+  const screen = screenOf();
+  if (!screen || process.env.BROWSER === 'none') return false;
+  const program = { darwin: 'open', win32: 'explorer' }[process.platform as string] ?? 'xdg-open';
+  start(program, [path], screen);
+  return true;
 }

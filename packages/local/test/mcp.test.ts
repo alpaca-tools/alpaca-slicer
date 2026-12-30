@@ -1,9 +1,10 @@
-import { mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Watch, Way, Wish } from '../src/agents.ts';
+import list from '../src/commands.json' with { type: 'json' };
 import { createServer, type Surroundings, toolsForEveryone, whoIs } from '../src/mcp.ts';
 
 /** What the page would do with each command. */
@@ -89,11 +90,24 @@ describe('what agents see', () => {
     ]);
   });
 
+  it('has all commands, the usual ones with their input', async () => {
+    const { client } = await connect();
+    const { tools } = await client.listTools();
+    const { description } = tools.find((t) => t.name === 'run_commands')!;
+    for (const line of list.commands) {
+      const name = line.slice(0, line.indexOf('('));
+      expect(description, name).toMatch(new RegExp(`\\b${name}\\b`));
+    }
+    expect(description).toContain('\nchange_settings(settings{}, object?');
+    expect(description).toContain('\nslice(plate?)\n');
+    expect(description).not.toContain('undefined');
+  });
+
   it('is short enough that nobody cuts it, and says what a tool does to the world', async () => {
     const { client } = await connect();
     const { tools } = await client.listTools();
     for (const { name, description, inputSchema, annotations } of tools) {
-      expect(description!.length, name).toBeLessThan(4096);
+      expect(description!.length, name).toBeLessThan(2048);
       expect(inputSchema.additionalProperties, name).toBe(false);
       expect(annotations?.title, name).toBeTruthy();
     }
@@ -580,6 +594,44 @@ describe('without a window', () => {
     page.get_project = () => ({ plates: [] });
     opened = true;
     expect((await use('get_project')).texts).toEqual(['{"plates":[]}']);
+  });
+
+  it('the user gets the plate as a picture in a file, and can have it opened', async () => {
+    const folder = mkdtempSync(join(tmpdir(), 'alpaca-picture-'));
+    const open = vi.fn((_path: string) => true);
+    page.view_plate = () => ({ data: '{}', said: { plate: 2, sliced: false }, state: 's' });
+    page.take_picture = () => ({ image: btoa('ABC'), type: 'image/jpeg', shows: 'the models' });
+    const seen = { headless: true, folder: async () => folder, open };
+    try {
+      const { client, use } = await connect(seen);
+      const tool = (await client.listTools()).tools.find((t) => t.name === 'show_plate')!;
+      expect(tool.inputSchema.properties).toHaveProperty('in_window');
+      const { said } = await use('show_plate');
+      expect(said.picture_file).toBe(join(folder, 'plate-2.jpg'));
+      expect(readFileSync(said.picture_file, 'utf8')).toBe('ABC');
+      expect(said.note).toMatch(/may not show this.*in_window/);
+      // Nothing opens by itself where someone wanted no window.
+      expect(open).not.toHaveBeenCalled();
+      const shown = await use('show_plate', { in_window: true });
+      expect(open).toHaveBeenCalledWith(said.picture_file);
+      expect(shown.said).toMatchObject({ opened: true });
+      expect(shown.said.note).toBeUndefined();
+      open.mockReturnValue(false);
+      expect((await use('show_plate', { in_window: true })).said).toMatchObject({
+        opened: false,
+        note: expect.stringMatching(/couldn’t be opened/),
+      });
+      // A folder that can't be written to is no reason to fail.
+      const broken = await connect({ ...seen, folder: async () => join(folder, 'none') });
+      expect((await broken.use('show_plate')).said).not.toHaveProperty('picture_file');
+    } finally {
+      rmSync(folder, { recursive: true });
+    }
+    // With a window, the user sees the plate there.
+    const { client, use } = await connect();
+    const tool = (await client.listTools()).tools.find((t) => t.name === 'show_plate')!;
+    expect(tool.inputSchema.properties).not.toHaveProperty('in_window');
+    expect((await use('show_plate')).said).not.toHaveProperty('picture_file');
   });
 
   it('the user is asked by the agent’s program, and a print starts with what they say', async () => {
