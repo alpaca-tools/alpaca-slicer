@@ -231,11 +231,12 @@ test('calls off one that waits at once, and leaves the others alone', async ({ p
   const second = page.evaluate(async () => {
     const stop = new AbortController();
     const { alpaca } = window as any;
+    (window as any).callOff = () => stop.abort();
     const work = alpaca.run('save_to_printer', { printer: 'a1' }, { signal: stop.signal });
-    setTimeout(() => stop.abort(), 500);
     return work.catch((e: Error) => e.message);
   });
   await expect(page.getByText('1 more waiting')).toBeVisible();
+  await page.evaluate(() => (window as any).callOff());
   expect(await second).toBe('Cancelled');
   await expect(page.getByText('Saving on a1, 40 %')).toBeVisible();
   await expect(page.getByText('more waiting')).toHaveCount(0);
