@@ -2,16 +2,23 @@
  * The prime tower: which filaments a plate needs, how large its tower gets, and where it can stand. The
  * engine knows the size and the edge of the bed; keeping clear of the objects is done here.
  */
-import { bedOf } from '../project/import.ts';
+import { bedFor } from '../project/import.ts';
 import { itemBox } from '../project/meshes.ts';
 import type { Project } from '../project/types.ts';
-import type { Catalog } from '../settings/catalog.ts';
+import { type Catalog, isBambu } from '../settings/catalog.ts';
 import { num } from '../settings/values.ts';
 import { engineTool } from './client.ts';
 import { filamentsOf, hasTower, jobFor, jobKey, printed } from './job.ts';
 import type { Schema } from './types.ts';
 
 type Point = [number, number];
+
+/** The engine's outline isn't turned yet, but some printers have their tower at an angle. */
+function turned(points: Point[], degrees: number): Point[] {
+  if (!degrees) return points;
+  const [c, s] = [Math.cos((degrees * Math.PI) / 180), Math.sin((degrees * Math.PI) / 180)];
+  return points.map(([x, y]) => [x * c - y * s, x * s + y * c]);
+}
 
 export interface Tower {
   /** The corner the engine calls the tower's position, in millimetres on the bed. */
@@ -26,6 +33,11 @@ export interface Tower {
 
 /** Room between the tower and an object, for its brim and the nozzle. */
 const CLEAR = 3;
+/**
+ * The engine turns down a tower that touches an edge, by a rounding. Bambu Lab's never do, and theirs
+ * stay where Bambu Studio has them.
+ */
+const HAIR = 0.1;
 
 interface Box2 {
   min: Point;
@@ -104,17 +116,18 @@ export async function placeTower(
   });
   if (!result.printed) return null;
   const spot = chosen ? result.placement : result.defaultPosition;
-  const bed = bedOf(catalog.values('machine', project.printer.preset));
+  const bed = bedFor(catalog, project.printer);
   const areas: Box2[] = (result.printableArea ?? []).map(boxOf);
-  const area = areas[0] ?? { min: [0, 0], max: [bed.width, bed.depth] };
+  const whole = areas[0] ?? { min: [0, 0], max: [bed.width, bed.depth] };
+  const hair = isBambu(job.config.printer_model) ? 0 : HAIR;
+  const grown = ({ min, max }: Box2, by: number): Box2 => ({
+    min: [min[0] - by, min[1] - by],
+    max: [max[0] + by, max[1] + by],
+  });
+  const area = grown(whole, -hair);
   const taken = [
-    ...boxes.map(
-      (b): Box2 => ({
-        min: [b.min[0] - CLEAR, b.min[1] - CLEAR],
-        max: [b.max[0] + CLEAR, b.max[1] + CLEAR],
-      }),
-    ),
-    ...bed.keepOut,
+    ...boxes.map((b) => grown({ min: [b.min[0], b.min[1]], max: [b.max[0], b.max[1]] }, CLEAR)),
+    ...bed.keepOut.map((b) => grown(b, hair)),
   ];
   const free = nearestFree([spot.x, spot.y], boxOf(result.footprint), area, taken);
   const round = (v: number) => Math.round(v * 1000) / 1000;
@@ -122,7 +135,7 @@ export async function placeTower(
   return {
     position: [round(position[0]), round(position[1])],
     ground: result.footprint,
-    body: result.outline,
+    body: turned(result.outline, num(job.config.wipe_tower_rotation_angle)),
     height: result.height,
     fits: !!free,
   };

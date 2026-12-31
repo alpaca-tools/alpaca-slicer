@@ -15,7 +15,7 @@ import type { Catalog } from '../settings/catalog.ts';
 import { bothNames, forBoth } from '../settings/dialect.ts';
 import { configOf } from '../settings/edit.ts';
 import { inOrder } from './areas.ts';
-import { bedOf } from './import.ts';
+import { bedFor } from './import.ts';
 import { getMesh, itemMatrix } from './meshes.ts';
 import type { Project } from './types.ts';
 
@@ -63,13 +63,12 @@ export function projectFile(
   catalog: Catalog,
   { sliced, images, towers = {} }: ExportOptions = {},
 ): Uint8Array {
-  const machine = catalog.values('machine', project.printer.preset);
   const plates = sliced ? project.plates.filter((p) => sliced.has(p.id)) : project.plates;
   const index = new Map(plates.map((p, i) => [p.id, i]));
   const corners = plates.map((p) => towers[p.id]?.position ?? p.tower ?? TOWER);
   const input: WriteInput = {
     title: project.name,
-    bed: bedOf(machine),
+    bed: bedFor(catalog, project.printer),
     printerModelId: catalog.modelId(project.printer.preset),
     settings: {
       ...projectSettings(project, schema, catalog),

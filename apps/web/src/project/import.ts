@@ -19,6 +19,7 @@ import {
   purgePair,
   resolve,
   type Setup,
+  usualPurge,
 } from '../settings/resolve.ts';
 import { at, defaultOf, list, same, shape } from '../settings/values.ts';
 import { addMesh, dropped, itemBox, newId, quatFromRows, sizeOf } from './meshes.ts';
@@ -43,6 +44,10 @@ export function bedOf(machine: Config): Bed {
     keepOut: keepOut(machine),
   };
 }
+
+/** The bed of a project's printer, also where somebody has changed its size. */
+export const bedFor = (catalog: Catalog, { preset, changes }: Project['printer']): Bed =>
+  bedOf({ ...catalog.values('machine', preset), ...changes });
 
 const TINY = 0.01;
 
@@ -302,6 +307,12 @@ function choose(
   return { preset, base, changes };
 }
 
+/** The printers that a file may be made for: the one in it, or the one that it was derived from. */
+export function printersIn(file: ProjectFile): string[] {
+  const { printer_settings_id, inherits_group } = file.settings ?? {};
+  return [...list(printer_settings_id), ...list(inherits_group).slice(-1)].filter(Boolean);
+}
+
 /** Presets and changes of an opened project. The designer's own changes stay visible as changes. */
 export function readSetup(
   file: ProjectFile,
@@ -364,7 +375,9 @@ export function readSetup(
       printer,
       process,
       filaments,
-      bedType: beds.includes(bed) ? bed : fallback.bedType,
+      bedType:
+        [bed, catalog.bedType(printer.preset)].find((b) => b && beds.includes(b)) ??
+        fallback.bedType,
     },
     otherPrinter: known ? null : (wanted ?? null),
   };
@@ -380,7 +393,8 @@ function purgeOf(
   schema: Schema,
   catalog: Catalog,
 ): Purge | undefined {
-  const factor = Number(at(settings?.flush_multiplier) ?? 1);
+  const usualFactor = usualPurge(catalog.values('machine', setup.printer.preset).printer_model);
+  const factor = Number(at(settings?.flush_multiplier) ?? usualFactor);
   const matrix = list(settings?.flush_volumes_matrix).map(Number);
   const n = setup.filaments.length;
   const volumes: Purge['volumes'] = {};
@@ -391,8 +405,8 @@ function purgeOf(
         volumes[purgePair(setup.filaments[Math.floor(i / n)], setup.filaments[i % n])] = matrix[i];
   }
   const changed = Object.keys(volumes).length > 0;
-  if (!changed && !(factor >= 0 && factor !== 1)) return undefined;
-  return { ...(factor >= 0 && factor !== 1 && { factor }), ...(changed && { volumes }) };
+  if (!changed && !(factor >= 0 && factor !== usualFactor)) return undefined;
+  return { ...(factor >= 0 && factor !== usualFactor && { factor }), ...(changed && { volumes }) };
 }
 
 export function projectFrom(
@@ -406,8 +420,8 @@ export function projectFrom(
   // The file's plates are spaced for the printer it was made for.
   const from = file.settings?.printable_area
     ? bedOf({ printable_area: file.settings.printable_area })
-    : bedOf(catalog.values('machine', setup.printer.preset));
-  const to = bedOf(catalog.values('machine', setup.printer.preset));
+    : bedFor(catalog, setup.printer);
+  const to = bedFor(catalog, setup.printer);
   const [towerX, towerY] = [file.settings?.wipe_tower_x, file.settings?.wipe_tower_y].map((v) =>
     list(v).map(Number),
   );

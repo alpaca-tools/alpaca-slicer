@@ -299,6 +299,15 @@ export function readable(def: OptionDef, value: string, inherited?: string): str
   if (value === 'nil') return inherited ? `Default (${readable(def, inherited)})` : 'Default';
   if (type === 'bool') return value === '1' ? 'On' : 'Off';
   if (type === 'enum') return choiceLabel(def, value);
+  if (type === 'point' && value.includes(',')) {
+    // An area, by its size.
+    const points = value.split(',').map((p) => p.split('x').map(Number));
+    const [w, d] = [0, 1].map((k) => {
+      const along = points.map((p) => p[k]);
+      return Math.max(...along) - Math.min(...along);
+    });
+    if (w > 0 && d > 0) return `${w} × ${d} mm`;
+  }
   if (/percent/i.test(type) && value.endsWith('%')) return value.replace('%', ' %');
   const unit = def.sidetext.replace(/ or %/, '');
   return value && unit && unit !== '%' ? `${value} ${unit}` : value;

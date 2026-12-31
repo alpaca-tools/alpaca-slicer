@@ -9,9 +9,10 @@ import { inOrder } from '../project/areas.ts';
 import {
   addItems,
   addModelFile,
-  bedOf,
+  bedFor,
   isOutside,
   placeFree,
+  printersIn,
   projectFrom,
 } from '../project/import.ts';
 import {
@@ -40,15 +41,15 @@ import {
   step,
 } from '../project/store.ts';
 import type { Item, Part, Plate, Project, Vec3 } from '../project/types.ts';
+import { bring } from '../settings/makers.ts';
 import { describeProject, plateBy } from './print.ts';
 import { command } from './registry.ts';
 import { describeItem, findItem, loaded, names, objectsInput, targets } from './shared.ts';
 
-const machine = () => {
+export const bed = () => {
   const { catalog, project } = loaded();
-  return catalog.values('machine', project.printer.preset);
+  return bedFor(catalog, project.printer);
 };
-export const bed = () => bedOf(machine());
 
 let parser: Worker | null = null;
 let parseId = 0;
@@ -109,6 +110,8 @@ export async function openBytes(
   const added: Item[] = [];
   for (const { name, bytes } of files) {
     const file = await parse(name, bytes);
+    // Without the presets of its printer, the project is set up for the present one.
+    if (file.settings) await bring(loaded().catalog, ...printersIn(file)).catch(console.warn);
     const s = loaded();
     const title = name.replace(/(\.gcode)?\.[^.]+$/, '');
     const { items, printer, process, filaments, bedType } = s.project;

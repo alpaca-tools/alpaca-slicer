@@ -58,6 +58,8 @@ export interface PlateView {
   result?: ReturnType<typeof describeResult>;
   /** Before it is sliced. */
   estimate?: { time: string; grams: number; without: string[] };
+  /** False for printers that Bambu Studio is not for. */
+  studio?: boolean;
   /** Heights at which the print waits for its user. */
   pauses: string[];
 }

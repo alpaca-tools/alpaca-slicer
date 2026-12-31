@@ -334,7 +334,6 @@ async function slice(number: number): Promise<string> {
 
 async function save(number: number): Promise<string> {
   const { saved, path } = await askFor<{ saved: string; path?: string }>('save_file', {
-    format: 'gcode.3mf',
     plate: number,
     view: ready?.view,
   });
@@ -351,11 +350,12 @@ async function openInStudio(number: number): Promise<string> {
 
 function offer() {
   if (!plate) return;
-  const { plate: number, path } = plate;
+  const { plate: number, path, studio = true } = plate;
   const has = (tool: string) => path && ready?.buttons?.includes(tool);
   const buttons = [
     !path && button('Slice', 'Slicing…', () => slice(number)),
-    has('open_in_bambu_studio') &&
+    studio &&
+      has('open_in_bambu_studio') &&
       button('Open in Bambu Studio', 'Opening Bambu Studio…', () => openInStudio(number)),
     has('save_file') && button('Save', 'Saving…', () => save(number)),
   ].filter((b) => !!b);

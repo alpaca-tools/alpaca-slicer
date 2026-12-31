@@ -330,6 +330,16 @@ export interface PlateFile {
   project: Project;
 }
 
+/** Other printers can't read a `.gcode.3mf`, and Bambu Studio doesn't know them. */
+export function onlyBambu() {
+  const { catalog, project } = loaded();
+  const { preset } = project.printer;
+  if (!catalog.isBambu(preset))
+    throw new Error(
+      `That is only for Bambu Lab’s printers. For the ${preset}, save the plate as “gcode”.`,
+    );
+}
+
 /** A sliced plate the way Bambu printers and Bambu Studio take it. */
 export async function plateFile(plate: string, signal?: AbortSignal): Promise<PlateFile> {
   const result = await sliced(plate, signal);
@@ -353,16 +363,19 @@ export const exportFile = command({
   name: 'save_file',
   title: 'Save a file',
   description:
-    'Saves a file to the user’s downloads folder. “gcode.3mf” is the sliced plate for Bambu printers and Bambu Studio (the usual choice), “gcode” the plain G-code, “project” a 3MF with all plates and settings to go on working later, “stl” the models of the plate. Slices first when needed.',
+    'Saves a file to the user’s downloads folder. “gcode.3mf” is the sliced plate for Bambu Lab’s printers and Bambu Studio, “gcode” the plain G-code that all other printers take; without `format` it is the one for the chosen printer. “project” is a 3MF with all plates and settings to go on working later, “stl” the models of the plate. Slices first when needed.',
   input: z.object({
-    format: z.enum(FORMATS).default('gcode.3mf'),
+    format: z.enum(FORMATS).optional(),
     plate: plateNumber,
     name: z.string().max(120).optional().describe('What to call it. Default: like the project'),
   }),
   effect: 'consequential',
-  async run({ format, plate, name: wanted }, { save: keep, signal }) {
+  async run({ format: chosen, plate, name: wanted }, { save: keep, signal }) {
     const target = plateBy(plate);
     const { schema, catalog, project } = loaded();
+    const bambu = catalog.isBambu(project.printer.preset);
+    const format = chosen ?? (bambu ? 'gcode.3mf' : 'gcode');
+    if (format === 'gcode.3mf') onlyBambu();
     const name =
       format === 'project'
         ? fileName('3mf', undefined, wanted)
@@ -378,8 +391,10 @@ export const exportFile = command({
       );
       bytes = projectFile(project, schema, catalog, { images, towers: app().towers });
     } else if (format === 'stl') bytes = modelFile(project, target.plate.id);
-    else if (format === 'gcode') bytes = signGcode((await sliced(target.plate.id, signal)).gcode);
-    else ({ bytes } = await plateFile(target.plate.id, signal));
+    else if (format === 'gcode') {
+      const { gcode } = await sliced(target.plate.id, signal);
+      bytes = bambu ? signGcode(gcode) : gcode;
+    } else ({ bytes } = await plateFile(target.plate.id, signal));
     signal?.throwIfAborted();
     const path = await keep?.(name, bytes);
     if (!path) save(name, bytes);
@@ -412,7 +427,11 @@ for (const [format, label] of [
       label,
       ...(format === 'project' ? { keys: 'mod+s' } : {}),
       ...(format === 'gcode.3mf' && !isLocal ? { keys: 'mod+p' } : {}),
-      when: () => app().project.items.length > 0,
+      when: () => {
+        const { project, catalog } = app();
+        if (!project.items.length || !catalog) return false;
+        return format !== 'gcode.3mf' || catalog.isBambu(project.printer.preset);
+      },
     },
     run: () => exportFile({ format }),
   });

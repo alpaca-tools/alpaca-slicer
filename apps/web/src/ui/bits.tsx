@@ -364,7 +364,7 @@ export function Finder({
       />
       <div ref={list} className="scroll">
         <Options
-          options={found.slice(0, 200)}
+          options={found.slice(0, 500)}
           value={value}
           onChange={onChange}
           label={placeholder}

@@ -4,7 +4,7 @@ import { basename, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { checkVersion, type EngineModule, slice, type Wait } from '../apps/web/src/engine/core.ts';
 import type { Schema, SliceJob } from '../apps/web/src/engine/types.ts';
-import { addModelFile, bedOf, projectFrom } from '../apps/web/src/project/import.ts';
+import { addModelFile, bedOf, printersIn, projectFrom } from '../apps/web/src/project/import.ts';
 import { readModel } from '../apps/web/src/project/read.ts';
 import { Catalog } from '../apps/web/src/settings/catalog.ts';
 import { firstBedType, type Setup } from '../apps/web/src/settings/resolve.ts';
@@ -19,7 +19,15 @@ const json = (path: string) => JSON.parse(readFileSync(join(PUBLIC, path), 'utf8
 
 export function loadCatalog(): { schema: Schema; catalog: Catalog } {
   const schema: Schema = json('engine/schema.json');
-  return { schema, catalog: new Catalog(json('presets/bambu.json'), schema) };
+  return {
+    schema,
+    catalog: new Catalog(json('presets/bambu.json'), schema, json('presets/index.json')),
+  };
+}
+
+/** All about a printer that isn't Bambu Lab's. */
+export function bring(catalog: Catalog, printer: string) {
+  for (const file of catalog.lacks(printer)) catalog.add(file, json(`presets/${file}.json`));
 }
 
 export function defaultSetup(
@@ -31,13 +39,16 @@ export function defaultSetup(
     printer: { preset: printer, changes: {} },
     process: { preset: catalog.defaultProcess(printer), changes: {} },
     filaments: [{ preset: catalog.defaultFilament(printer), changes: {}, color: '#00AE42' }],
-    bedType: firstBedType(schema),
+    bedType: catalog.hasPlates(printer)
+      ? firstBedType(schema)
+      : (catalog.bedType(printer) ?? firstBedType(schema)),
   };
 }
 
 /** Opens a file as the app does. With `defaults` its own settings are ignored. */
 export function openProject(path: string, schema: Schema, catalog: Catalog, defaults = false) {
   const file = readModel(basename(path), new Uint8Array(readFileSync(path)));
+  for (const printer of printersIn(file)) bring(catalog, printer);
   if (defaults) file.settings = null;
   const setup = defaultSetup(schema, catalog);
   const { project, otherPrinter } = projectFrom(file, basename(path), schema, catalog, setup);

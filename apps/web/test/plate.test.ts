@@ -284,7 +284,7 @@ describe.skipIf(!existsSync(join(pub, 'engine/schema.json')))('view_plate', () =
     const stats = {
       ...{ printTimeSec: 600, layers: 2, maxZ: 0.4 },
       ...{ filamentG: [5], filamentMm: [1700], filamentCm3: [4], filamentCost: [0] },
-      usage: { seconds: { roles: {}, travel: 0, change: 0 }, volumes: none },
+      usage: { seconds: { roles: {}, layers: [], travel: 0, change: 0 }, volumes: none },
     };
     const report = { stats, warnings: [] };
     const key = jobKey(app().project, 'p1');

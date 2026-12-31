@@ -71,7 +71,10 @@ function serviceWorker(): Plugin {
             f.type === 'chunk' ? f.code : f.source,
           ]),
         ]);
-        const engine = hash([readFileSync(new URL('engine.lock.json', root))]);
+        // The presets come with the engine, and change with the script that writes them, too.
+        const engine = hash(
+          ['engine.lock.json', 'scripts/presets.ts'].map((f) => readFileSync(new URL(f, root))),
+        );
         this.emitFile({
           type: 'asset',
           fileName: 'sw.js',
@@ -105,7 +108,7 @@ function linkPreview(site = process.env.SITE_URL): Plugin {
       tag('og:title', 'Alpaca Slicer'),
       tag(
         'og:description',
-        'The 3D-printing slicer that is made for agents. Claude slices on your computer, or you do, right in your browser.',
+        'The easy 3D-printing slicer, for you and for your agent. Click it together in your browser, or tell Claude what you want. For Bambu Lab, Prusa, Creality and many more.',
       ),
       tag('og:image', url('social.png')),
       tag('og:image:width', '1280'),

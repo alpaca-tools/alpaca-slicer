@@ -11,7 +11,7 @@ import { endsOf } from '../engine/layers.ts';
 import { colorByOf, shownPreview } from '../engine/preview.ts';
 import { reshaped } from '../project/areas.ts';
 import { type Frame, frameOf } from '../project/frame.ts';
-import { type Bed, bedOf, isOutside } from '../project/import.ts';
+import { type Bed, bedFor, isOutside } from '../project/import.ts';
 import { getMesh, itemBox, matrixOf, rotationBetween } from '../project/meshes.ts';
 import { type Place, partAt } from '../project/section.ts';
 import { shapeOf } from '../project/shapes.ts';
@@ -402,7 +402,7 @@ export class Viewer {
   private sync(s: State, before: State | null) {
     if (!s.catalog || !s.project.printer.preset) return;
     if (!before || s.project !== before.project || s.catalog !== before.catalog) {
-      this.size = bedOf(s.catalog.values('machine', s.project.printer.preset));
+      this.size = bedFor(s.catalog, s.project.printer);
       this.bed.update(this.size, s.project.bedType, this.renderer.capabilities.getMaxAnisotropy());
     }
     const opened =

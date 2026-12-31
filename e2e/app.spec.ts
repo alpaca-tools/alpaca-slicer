@@ -36,6 +36,34 @@ test('opens a file, slices it with threads and saves it for the printer', async 
   expect(parts['Metadata/plate_1.png'].length).toBeGreaterThan(1000);
 });
 
+test('slices for a printer of another maker, and keeps it for the next visit', async ({ page }) => {
+  await start(page);
+  await open(page, cube());
+  await sliced(page);
+  await page.getByRole('button', { name: 'A1', exact: true }).click();
+  await page.keyboard.type('prusa mk4s');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('button', { name: 'Prusa MK4S' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await sliced(page);
+
+  const saved = async () => {
+    const download = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Save for printer' }).click();
+    const file = await download;
+    expect(file.suggestedFilename()).toBe('cube.gcode');
+    return readFileSync(await file.path(), 'utf8');
+  };
+  const gcode = await saved();
+  expect(gcode).toContain('M862.3 P "MK4S"');
+  expect(gcode).not.toContain('BambuStudio');
+
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Prusa MK4S' })).toBeVisible();
+  await sliced(page);
+  expect(await saved()).toContain('M862.3 P "MK4S"');
+});
+
 test('a changed word changes the print', async ({ page }) => {
   await start(page);
   await open(page, table());

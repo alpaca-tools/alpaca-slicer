@@ -13,6 +13,7 @@ import {
   slice,
   tool,
 } from './core.ts';
+import { guessPreparation, shiftByNozzle } from './others.ts';
 import type { Init, Reply, Request } from './types.ts';
 
 const scope = self as unknown as DedicatedWorkerGlobalScope;
@@ -144,12 +145,16 @@ async function handle(q: Request): Promise<void> {
         return reply({ type: 'error', id: q.id, message, report, fatal: false });
       }
       const toolpath = parseGcode(gcode);
+      shiftByNozzle(toolpath, q.job.config);
       const { printTimeSec, usage } = report.stats!;
       const { layers } = usage.seconds;
       // The engine knows better than the paths: it has the acceleration, and what happens between lines.
       if (layers.length === toolpath.layerSeconds.length) {
+        const model = modelSeconds(gcode);
+        const before =
+          model === null ? guessPreparation(layers, toolpath.layerSeconds) : printTimeSec - model;
         toolpath.layerSeconds.set(layers);
-        toolpath.layerSeconds[0] -= printTimeSec - (modelSeconds(gcode) ?? printTimeSec);
+        toolpath.layerSeconds[0] -= before;
       }
       let weak: Weak[] = [];
       try {

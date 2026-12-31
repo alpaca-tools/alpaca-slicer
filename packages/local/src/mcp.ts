@@ -543,7 +543,7 @@ const TOOLS: Tool[] = [
     name: 'save_file',
     title: 'Save a file',
     description:
-      'Saves a file on the user’s computer and returns its path. Never replaces another file: when there is one with that name, the new one gets a number. “gcode.3mf” is the sliced plate for Bambu Lab printers and Bambu Studio (the usual choice), “gcode” the plain G-code, “project” a 3MF with all plates and settings to go on with later, “stl” the models of the plate. Slices first when needed.',
+      'Saves a file on the user’s computer and returns its path. Never replaces another file: when there is one with that name, the new one gets a number. “gcode.3mf” is the sliced plate for Bambu Lab’s printers and Bambu Studio, “gcode” the plain G-code that all other printers take; without `format` it is the one for the chosen printer. “project” is a 3MF with all plates and settings to go on with later, “stl” the models of the plate. Slices first when needed.',
     input: {
       format: { type: 'string', enum: ['gcode.3mf', 'gcode', 'project', 'stl'] },
       plate,
@@ -561,7 +561,7 @@ const TOOLS: Tool[] = [
     name: 'open_in_bambu_studio',
     title: 'Open in Bambu Studio',
     description:
-      'Opens the sliced plate in Bambu Studio on the user’s computer, where they look at it and send it to the printer. The usual way to print. Slices first when needed.',
+      'Opens the sliced plate in Bambu Studio on the user’s computer, where they look at it and send it to the printer. The usual way to print on a Bambu Lab printer, and only for those. Slices first when needed.',
     input: { plate, view: ofView },
     effect: 'leave',
     async run({ plate, view }, told, s) {
@@ -684,9 +684,9 @@ const START = {
 
 export const instructions = (headless = false) => {
   const how = headless ? 'unseen' : 'seen';
-  return `Alpaca Slicer turns 3D models into G-code for Bambu Lab printers. ${WHERE[how]}
+  return `Alpaca Slicer turns 3D models into G-code for 3D printers of many makers, like Bambu Lab, Prusa, Creality, Elegoo and Anycubic. ${WHERE[how]}
 
-The usual way: open_model, then run_commands for settings and positions, slice as the last command, show_plate for the user, then save_file or open_in_bambu_studio. ${START[how]} For more than that there are skills, which get_guide has, too.
+The usual way: open_model, then run_commands for settings and positions, slice as the last command, show_plate for the user, then save_file, or open_in_bambu_studio for a Bambu Lab printer. ${START[how]} For more than that there are skills, which get_guide has, too.
 
 Places on the plate are in mm: x to the right and y to the back from its front left corner, z up from the plate. Read them off the rulers of take_picture from the top and from a side.
 

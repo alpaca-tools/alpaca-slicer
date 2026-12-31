@@ -8,6 +8,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
+import { writePresets } from './presets.ts';
 
 interface Lock {
   tag: string;
@@ -57,50 +58,6 @@ const unpack = (archive: string, into: string) => {
   execFileSync('tar', ['-xzf', archive, '-C', into]);
 };
 
-/** One file with every Bambu preset, and those of Orca's filament library that they build on. */
-async function writePresets(profiles: string) {
-  const read = (path: string) => JSON.parse(readFileSync(join(profiles, path), 'utf8'));
-  const bundle: Record<string, any> = {
-    version: '',
-    model: {},
-    machine: {},
-    process: {},
-    filament: {},
-  };
-  const lists = { machine: 'machine_list', process: 'process_list', filament: 'filament_list' };
-  const load = (vendor: string, kind: keyof typeof lists, keep: (name: string) => boolean) => {
-    for (const { name, sub_path } of read(`${vendor}.json`)[lists[kind]] ?? [])
-      if (keep(name) && !bundle[kind][name]) bundle[kind][name] = read(`${vendor}/${sub_path}`);
-  };
-  bundle.version = read('BBL.json').version;
-  for (const { name, sub_path } of read('BBL.json').machine_model_list) {
-    const { model_id, default_bed_type } = read(`BBL/${sub_path}`);
-    bundle.model[name] = { id: model_id, bed: default_bed_type };
-  }
-  for (const kind of ['machine', 'process', 'filament'] as const) load('BBL', kind, () => true);
-  for (let missing = new Set<string>(); ; ) {
-    missing = new Set(
-      Object.values<any>(bundle.filament)
-        .map((p) => p.inherits)
-        .filter((n) => n && !bundle.filament[n]),
-    );
-    const before = Object.keys(bundle.filament).length;
-    if (missing.size) load('OrcaFilamentLibrary', 'filament', (n) => missing.has(n));
-    if (Object.keys(bundle.filament).length === before) break;
-  }
-  const { url, sha256 } = lock.filamentIds;
-  const { filaments } = JSON.parse(readFileSync(await download(url, sha256), 'utf8'));
-  for (const p of Object.values<any>(bundle.filament))
-    if (filaments[p.filament_id]) p.filament_id = filaments[p.filament_id].bambu_id;
-  mkdirSync(join(out, 'presets'), { recursive: true });
-  const json = JSON.stringify(bundle);
-  writeFileSync(join(out, 'presets/bambu.json'), json);
-  const count = (k: string) => Object.keys(bundle[k]).length;
-  console.log(
-    `Presets ${bundle.version}: ${count('machine')} printers, ${count('process')} processes, ${count('filament')} filaments, ${(json.length / 1e6).toFixed(1)} MB`,
-  );
-}
-
 const from = process.argv.includes('--from')
   ? resolve(process.argv[process.argv.indexOf('--from') + 1])
   : null;
@@ -125,7 +82,12 @@ rmSync(engine, { recursive: true, force: true });
 mkdirSync(engine, { recursive: true });
 for (const v of ['st', 'mt'])
   if (existsSync(join(work, v))) renameSync(join(work, v), join(engine, v));
-if (existsSync(join(work, 'profiles'))) await writePresets(join(work, 'profiles'));
+if (existsSync(join(work, 'profiles'))) {
+  const { url, sha256 } = lock.filamentIds;
+  const { filaments } = JSON.parse(readFileSync(await download(url, sha256), 'utf8'));
+  rmSync(join(out, 'presets'), { recursive: true, force: true });
+  writePresets(join(work, 'profiles'), join(out, 'presets'), filaments);
+}
 const schema = [join(engine, 'st/schema.json'), join(engine, 'mt/schema.json')].find(existsSync);
 if (schema) renameSync(schema, join(engine, 'schema.json'));
 rmSync(join(engine, 'mt/schema.json'), { force: true });
