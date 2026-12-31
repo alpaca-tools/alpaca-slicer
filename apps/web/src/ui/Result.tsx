@@ -172,7 +172,9 @@ export function Actions() {
   const plate = useApp((s) => s.plate);
   const job = useApp((s) => (s.job?.plate === s.plate ? s.job : null));
   const fresh = useApp((s) => isFresh(s.plate, s));
-  const studio = useApp((s) => !!s.local?.studio);
+  const { catalog } = useSetup();
+  const bambu = catalog.isBambu(project.printer.preset);
+  const studio = useApp((s) => !!s.local?.studio) && bambu;
   const sending = useApp((s) => s.sending);
   if (!itemsOn(project, plate).length) return null;
   if (sending)
@@ -197,7 +199,7 @@ export function Actions() {
     );
   const files = [
     ...(studio ? [['gcode.3mf', 'Sliced file', 'for printers and Bambu Studio'] as const] : []),
-    ['gcode', 'G-code', 'plain, for other tools'],
+    ...(bambu ? [['gcode', 'G-code', 'plain, for other tools'] as const] : []),
     ['project', 'Project', '3MF with everything, to go on later'],
     ['stl', 'STL', 'the models of this plate'],
   ] as const;
@@ -219,7 +221,7 @@ export function Actions() {
       >
         {(close) => (
           <div className="options">
-            <PrinterOptions close={close} />
+            {bambu && <PrinterOptions close={close} />}
             {files.map(([format, label, note]) => (
               <button
                 key={format}

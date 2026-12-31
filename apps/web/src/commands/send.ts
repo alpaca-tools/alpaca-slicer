@@ -10,7 +10,7 @@ import { type Asking, app, itemsOn, notify, set } from '../project/store.ts';
 import type { Printer } from '../settings/catalog.ts';
 import { configOf } from '../settings/edit.ts';
 import { at } from '../settings/values.ts';
-import { fileName, type PlateFile, plateBy, plateFile, plateNumber } from './print.ts';
+import { fileName, onlyBambu, type PlateFile, plateBy, plateFile, plateNumber } from './print.ts';
 import { command } from './registry.ts';
 import { loaded } from './shared.ts';
 
@@ -30,6 +30,7 @@ export function slicedFor(): Pick<Printer, 'model' | 'nozzle'> {
 
 /** The printer that is meant, once it has said that it can take the plate. `now` asks it in any case. */
 async function taker(name?: string, now = true): Promise<{ printer: PrinterInfo; status: Status }> {
+  onlyBambu();
   const printers = app().local?.printers ?? [];
   if (!printers.length)
     throw new Error('No printers are set up on this computer yet. The README says how.');
@@ -132,16 +133,21 @@ export const openStudio = command({
   name: 'open_in_bambu_studio',
   title: 'Open in Bambu Studio',
   description:
-    'Opens the sliced plate in Bambu Studio on this computer, where the user looks at it and sends it to the printer. The usual way to print. Slices first when needed.',
+    'Opens the sliced plate in Bambu Studio on this computer, where the user looks at it and sends it to the printer. The usual way to print on a Bambu Lab printer, and only for those. Slices first when needed.',
   input: z.object({ plate: plateNumber }),
   effect: 'consequential',
   local: true,
   menu: {
     label: 'Open in Bambu Studio',
     keys: 'mod+p',
-    when: () => !!app().local?.studio && itemsOn(app().project, app().plate).length > 0,
+    when: () => {
+      const { local, catalog, project, plate } = app();
+      if (!local?.studio || !catalog?.isBambu(project.printer.preset)) return false;
+      return itemsOn(project, plate).length > 0;
+    },
   },
   async run({ plate }, { signal }) {
+    onlyBambu();
     const target = plateBy(plate);
     const file = fileName('gcode.3mf', target.number);
     const { bytes } = await plateFile(target.plate.id, signal);

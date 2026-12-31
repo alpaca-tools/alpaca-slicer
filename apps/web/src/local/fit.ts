@@ -1,6 +1,6 @@
 /** Whether a plate and a printer go together, and which spool prints what. */
 import type { PrinterInfo, Spool, Status } from '@alpaca/local/types';
-import type { Catalog, Printer } from '../settings/catalog.ts';
+import { type Catalog, isBambu, type Printer } from '../settings/catalog.ts';
 
 /** A filament that a plate prints with. */
 export interface Need {
@@ -21,7 +21,9 @@ export function obstacle(
   s: Status | null,
   plate: Pick<Printer, 'model' | 'nozzle'>,
 ): string | null {
-  if (p.model && p.model !== plate.model) return `sliced for the ${shortModel(plate.model)}`;
+  // These are all Bambu Lab's, also where the list doesn't say which.
+  if (!isBambu(plate.model) || (p.model && p.model !== plate.model))
+    return `sliced for the ${shortModel(plate.model)}`;
   const nozzle = s?.nozzle_mm ?? p.nozzle_mm;
   if (nozzle && nozzle !== Number(plate.nozzle))
     return `${nozzle} mm nozzle, sliced for ${plate.nozzle}`;

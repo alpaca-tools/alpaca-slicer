@@ -8,6 +8,7 @@ import {
   type Toolpath,
 } from '@alpaca/formats';
 import type { LiveNumbers, LiveResult } from '../project/store.ts';
+import { isBambu } from '../settings/catalog.ts';
 import { num } from '../settings/values.ts';
 import type { Weak, Weakness } from './air.ts';
 import { type Cost, costOf } from './changes.ts';
@@ -178,7 +179,13 @@ export function summarize(result: SliceResult, config: Config): Summary {
   );
   s = {
     seconds: stats.printTimeSec,
-    prepareSeconds: model === null ? 0 : Math.max(0, stats.printTimeSec - model),
+    // The worker has taken it from the first layer, where the G-code doesn't say how long it is.
+    prepareSeconds: Math.max(
+      0,
+      model === null
+        ? (seconds.layers[0] ?? 0) - (result.toolpath.layerSeconds[0] ?? 0)
+        : stats.printTimeSec - model,
+    ),
     layers: stats.layers,
     height: stats.maxZ,
     grams: sum(stats.filamentG),
@@ -215,8 +222,12 @@ const each = new Map<string, Record<keyof Cost, number>>();
 const EXPECTED: Record<keyof Cost, number> = { change: 1, tower: 1, purged: 1, built: 1 };
 const counted = new Map<string, { paint: string; share: number }>();
 const preparing = new Map<string, number>();
-/** What Bambu printers take on average before the first layer. */
+/**
+ * What printers take on average before the first layer: Bambu Lab's, and those of others. The engine
+ * doesn't count how long those heat up.
+ */
 const PREPARE = 375;
+const PREPARE_OTHERS = 15;
 
 /** What the live engine leaves out has a different share on every plate; the rest depends on the printer. */
 const lesson = (printer: string, plate: string, missing: string[]) =>
@@ -301,7 +312,8 @@ export function estimate(
     const area = (Math.PI / 4) * num(config.filament_diameter, t, 1.75) ** 2;
     return g / num(config.filament_density, t, 1.24) / area;
   });
-  const prepareSeconds = preparing.get(printer) ?? PREPARE;
+  const prepareSeconds =
+    preparing.get(printer) ?? (isBambu(config.printer_model) ? PREPARE : PREPARE_OTHERS);
   const towerSeconds = cost.tower * one.tower;
   const changing = cost.change * one.change * share + towerSeconds;
   return {

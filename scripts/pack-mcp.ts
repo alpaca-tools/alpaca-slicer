@@ -59,16 +59,16 @@ const about = {
   name: NAME,
   version: VERSION,
   description:
-    'The 3D-printing slicer that is made for agents: Claude slices for your printer, while you watch or in the background.',
+    'The easy 3D-printing slicer, for you and for your agent: Claude slices for your printer, while you watch or in the background.',
   license: 'AGPL-3.0-or-later',
   author: 'Jonathan Hornung',
   homepage: SITE,
   repository: { type: 'git', url: `git+${SOURCE}.git` },
 };
 
-const LONG = `Alpaca Slicer turns 3D models into prints for Bambu Lab printers. With this extension, Claude does the work: it opens models from your computer, changes settings, makes spots stronger, paints, cuts, slices and saves the result.
+const LONG = `Alpaca Slicer turns 3D models into prints, for printers of Bambu Lab, Prusa, Creality, Elegoo, Anycubic and many more. With this extension, Claude does the work: it opens models from your computer, changes settings, makes spots stronger, paints, cuts, slices and saves the result.
 
-It works in the slicer in your browser, where you see every step and can undo it. Or without a window, and you get the plate shown in the conversation.
+It works in the slicer in your browser, where you see every step, can undo it, and can go on by yourself with a few clicks. Or without a window, and you get the plate shown in the conversation.
 
 Try: “Open the newest model in my downloads and slice it.”
 
@@ -137,6 +137,10 @@ add(
         '3d-printing',
         'slicer',
         'bambu-lab',
+        'prusa',
+        'creality',
+        'klipper',
+        'orcaslicer',
         '3mf',
         'gcode',
         'mcp-app',

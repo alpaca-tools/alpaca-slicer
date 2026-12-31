@@ -1,7 +1,7 @@
 {
   "name": "Alpaca Slicer",
   "short_name": "Slicer",
-  "description": "The 3D-printing slicer that is made for agents, and a light one for you, right in your browser.",
+  "description": "The easy 3D-printing slicer, for you and for your agent, right in your browser.",
   "start_url": "./",
   "display": "standalone",
   "background_color": "#17142a",

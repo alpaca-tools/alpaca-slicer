@@ -8,7 +8,7 @@ export const PORT = 5296;
  * Of the program for agents. It stays as it is where it was added once, while the website moves on, so
  * a newer page has to get along with an older program. Goes up when the program changes.
  */
-export const VERSION = '1.2.2';
+export const VERSION = '1.3.0';
 
 /**
  * npx goes on running the copy that it has loaded first, whatever is at the address by now. This throws

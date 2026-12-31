@@ -2,7 +2,7 @@
 import type { PlateImages } from '@alpaca/formats';
 import * as THREE from 'three';
 import { coatOf } from '../paint/coat.ts';
-import { bedOf } from '../project/import.ts';
+import { bedFor } from '../project/import.ts';
 import { itemBox } from '../project/meshes.ts';
 import { app } from '../project/store.ts';
 import type { Project } from '../project/types.ts';
@@ -39,7 +39,7 @@ async function draw(
   plate: string,
   ids: Map<string, number>,
 ): Promise<PlateImages> {
-  const bed = bedOf(app().catalog!.values('machine', project.printer.preset));
+  const bed = bedFor(app().catalog!, project.printer);
   const items = project.items.filter((i) => i.plate === plate && i.printable);
   const renderer = new THREE.WebGLRenderer({
     antialias: true,

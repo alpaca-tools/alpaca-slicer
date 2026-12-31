@@ -11,18 +11,13 @@ import { isHeadless } from './local/client.ts';
 import { connect } from './local/printers.ts';
 import { restore, startAutosave } from './project/autosave.ts';
 import { app, set } from './project/store.ts';
-import { Catalog, type PresetBundle } from './settings/catalog.ts';
+import { Catalog, type MakerIndex, type PresetBundle } from './settings/catalog.ts';
+import { bring, fetchJson } from './settings/makers.ts';
 import { firstBedType, type Setup } from './settings/resolve.ts';
 
 const DEFAULT_PRINTER = 'Bambu Lab A1 0.4 nozzle';
 /** What is only needed later loads when the page has settled. */
 const LATER_MS = 1000;
-
-async function json<T>(path: string): Promise<T> {
-  const r = await fetch(`${import.meta.env.BASE_URL}${path}`);
-  if (!r.ok) throw new Error(`${path}: ${r.status}`);
-  return r.json();
-}
 
 /** The first printer that is set up on this computer. The website doesn't know any. */
 function ownPrinter(catalog: Catalog) {
@@ -67,14 +62,17 @@ function loadRest() {
 export async function boot() {
   try {
     const saved = isHeadless ? null : restore().catch(() => null);
-    const [schema, bundle] = await Promise.all([
-      json<Schema>('engine/schema.json'),
-      json<PresetBundle>('presets/bambu.json'),
+    const [schema, bundle, index] = await Promise.all([
+      fetchJson<Schema>('engine/schema.json'),
+      fetchJson<PresetBundle>('presets/bambu.json'),
+      fetchJson<MakerIndex>('presets/index.json'),
       connect().then(offerPrinters),
     ]);
-    const catalog = new Catalog(bundle, schema);
-    const fresh = { ...app().project, ...startSetup(schema, catalog) };
+    const catalog = new Catalog(bundle, schema, index);
     const old = await saved;
+    // Without its presets, the last printer can't be used, but the app can.
+    await bring(catalog, lastSetup().printer, old?.printer.preset).catch(console.warn);
+    const fresh = { ...app().project, ...startSetup(schema, catalog) };
     // A project that was saved with a preset this version doesn't have would not resolve.
     const usable =
       old &&

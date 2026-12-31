@@ -250,9 +250,15 @@ test('it slices, saves and opens Bambu Studio', async ({ page }) => {
 
   await view.getByRole('button', { name: 'Save' }).click();
   await expect(view.getByText('Saved as /home/a/Box.gcode.3mf')).toBeVisible();
-  expect(program.named('save_file')).toEqual([{ format: 'gcode.3mf', plate: 1, view: 'view2' }]);
+  expect(program.named('save_file')).toEqual([{ plate: 1, view: 'view2' }]);
   await view.getByRole('button', { name: 'Open in Bambu Studio' }).click();
   await expect(view.getByText('Opened Box.gcode.3mf in Bambu Studio.')).toBeVisible();
+});
+
+test('it leaves Bambu Studio out for printers of other makers', async ({ page }) => {
+  const view = await chatWith(page, new Program({ ...slicedPlate(), studio: false }));
+  await expect(view.getByRole('button', { name: 'Save' })).toBeVisible();
+  await expect(view.getByRole('button', { name: 'Open in Bambu Studio' })).toBeHidden();
 });
 
 test('its buttons stay with what it shows, and the keys with the button', async ({ page }) => {

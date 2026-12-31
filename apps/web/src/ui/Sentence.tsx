@@ -23,7 +23,7 @@ import { set, useApp } from '../project/store.ts';
 import type { Project } from '../project/types.ts';
 import { changedSettings, choiceLabel, readable } from '../settings/edit.ts';
 import { nameOf, PLATE_TEMPERATURE } from '../settings/names.ts';
-import { purgePair } from '../settings/resolve.ts';
+import { purgePair, usualPurge } from '../settings/resolve.ts';
 import { savedPresets } from '../settings/saved.ts';
 import { at, list, num } from '../settings/values.ts';
 import { Finder, NumberField, Options, Pop, Ramp, Stepper, Switch } from './bits.tsx';
@@ -73,7 +73,7 @@ function PrinterWord() {
           <Finder
             placeholder="Find a printer"
             value={now?.model ?? null}
-            options={models.map((m) => ({ id: m, label: shortPrinter(m), text: m }))}
+            options={models.map((m) => ({ id: m, label: m, text: m }))}
             onChange={(model) => {
               const same = all.find((p) => p.model === model && p.nozzle === now?.nozzle);
               const next = same ?? all.find((p) => p.model === model && p.nozzle === '0.4');
@@ -85,21 +85,28 @@ function PrinterWord() {
             row
             label="Nozzle"
             value={now?.id ?? null}
-            options={nozzles.map((p) => ({ id: p.id, label: `${p.nozzle} mm` }))}
+            options={nozzles.map((p) => ({
+              id: p.id,
+              label: /^[\d.]+$/.test(p.nozzle) ? `${p.nozzle} mm` : p.nozzle,
+            }))}
             onChange={(id) => act(choosePrinter({ printer: id }))}
           />
-          <h3>Build plate</h3>
-          <select
-            aria-label="Build plate"
-            value={project.bedType}
-            onChange={(e) => act(choosePlateType({ plate_type: e.target.value }))}
-          >
-            {(beds.enumValues ?? []).map((v) => (
-              <option key={v} value={v}>
-                {choiceLabel(beds, v)}
-              </option>
-            ))}
-          </select>
+          {catalog.hasPlates(project.printer.preset) && (
+            <>
+              <h3>Build plate</h3>
+              <select
+                aria-label="Build plate"
+                value={project.bedType}
+                onChange={(e) => act(choosePlateType({ plate_type: e.target.value }))}
+              >
+                {(beds.enumValues ?? []).map((v) => (
+                  <option key={v} value={v}>
+                    {choiceLabel(beds, v)}
+                  </option>
+                ))}
+              </select>
+            </>
+          )}
         </>
       )}
     >
@@ -241,7 +248,7 @@ function Purging() {
           label="How much to purge"
           unit="%"
           step={5}
-          value={String(Math.round((purge?.factor ?? 1) * 100))}
+          value={String(Math.round((purge?.factor ?? usualPurge(config.printer_model)) * 100))}
           onCommit={(v) => act(setPurge({ factor: Number.parseFloat(v) / 100 }))}
         />
       </div>
@@ -710,7 +717,7 @@ function MoreWords() {
       where.kind === 'filament'
         ? project.filaments[where.slot ?? 0].changes[key]
         : project[where.kind === 'printer' ? 'printer' : 'process'].changes[key];
-    const v = readable(def, at(raw) ?? '');
+    const v = readable(def, (def.type === 'points' ? list(raw).join() : at(raw)) ?? '');
     const name = nameOf(key, def).toLowerCase();
     // “bottom shell layers 10”, not “bottom shell layers 10 layers”
     const [value, unit = ''] = v.split(' ');

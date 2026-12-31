@@ -2,9 +2,10 @@ import { z } from 'zod';
 import type { OptionDef } from '../engine/types.ts';
 import { isHeadless } from '../local/client.ts';
 import { withoutFilament } from '../project/filaments.ts';
+import { bedFor } from '../project/import.ts';
 import { app, changeItems, commit, notify } from '../project/store.ts';
 import type { Project } from '../project/types.ts';
-import type { PresetKind } from '../settings/catalog.ts';
+import type { PresetKind, Printer } from '../settings/catalog.ts';
 import {
   changedSettings,
   choiceAt,
@@ -22,9 +23,10 @@ import {
   type Where,
   withSetting,
 } from '../settings/edit.ts';
+import { bring } from '../settings/makers.ts';
 import { findByName } from '../settings/match.ts';
 import { nameOf } from '../settings/names.ts';
-import { purgePair } from '../settings/resolve.ts';
+import { firstBedType, purgePair, usualPurge } from '../settings/resolve.ts';
 import { forgetPreset, savedPresets, savePreset } from '../settings/saved.ts';
 import { entryType, list, parseInput } from '../settings/values.ts';
 import { inBrowser } from '../storage.ts';
@@ -150,6 +152,12 @@ export const getSettings = command({
   },
 });
 
+/** The app counts from there, and a printer that doesn't would print beside the place that it shows. */
+const fromCorner = (area: string) => {
+  const points = area.split(',').map((p) => p.split('x').map(Number));
+  return [0, 1].every((k) => Math.min(...points.map((p) => p[k])) === 0);
+};
+
 export const changeSettings = command({
   name: 'change_settings',
   title: 'Change settings',
@@ -170,6 +178,10 @@ export const changeSettings = command({
     const done = entries.map(([key, input]) => {
       const def = option(key);
       const value = parseSetting(s.schema, key, input);
+      if (key === 'printable_area' && !fromCorner(value))
+        throw new Error(
+          'The bed has to start at its front left corner, for example “0x0,220x0,220x220,0x220”.',
+        );
       const where = whereFor(key, def, place);
       spots.set(key, where);
       const old = valueAt(s.schema, s.catalog, project, key, where).value;
@@ -251,6 +263,12 @@ const KINDS: Record<'printer' | 'quality' | 'filament', PresetKind> = {
   filament: 'filament',
 };
 
+const bare = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, '');
+
+/** With the model, where the preset's name doesn't tell it: “MyKlipper 0.4 nozzle (Generic Klipper Printer)”. */
+const printerName = ({ id, model }: Printer) =>
+  bare(id).includes(bare(model)) ? id : `${id} (${model})`;
+
 function presetNames(kind: keyof typeof KINDS, printer: string): string[] {
   const { catalog } = loaded();
   const own = savedPresets(KINDS[kind])
@@ -262,7 +280,7 @@ function presetNames(kind: keyof typeof KINDS, printer: string): string[] {
     .map((p) => p.name);
   const system =
     kind === 'printer'
-      ? catalog.printers().map((p) => p.id)
+      ? catalog.printers().map(printerName)
       : kind === 'quality'
         ? catalog.processes(printer).map((p) => p.id)
         : catalog.filaments(printer).map((f) => f.id);
@@ -303,10 +321,13 @@ function findPreset(kind: keyof typeof KINDS, name: string, printer: string) {
   const all = presetNames(kind, printer);
   const { project } = app();
   const now = { printer: project.printer.preset, quality: project.process.preset, filament: '' };
-  const hit = all.find((n) => n === name) ?? findByName(all, name, now[kind]);
+  const hit =
+    all.find((n) => n === name || n.startsWith(`${name} (`)) ?? findByName(all, name, now[kind]);
   const own = savedPresets(KINDS[kind]).find((p) => p.name === hit);
   if (own) return { preset: own.parent, changes: own.changes };
-  if (hit) return { preset: hit, changes: {} };
+  const { catalog } = loaded();
+  const printers = kind === 'printer' ? catalog.printers() : [];
+  if (hit) return { preset: printers.find((p) => printerName(p) === hit)?.id ?? hit, changes: {} };
   throw new Error(
     `There is no ${kind} “${name}” here. ${kind === 'printer' ? 'Printers' : 'What fits this printer'}: ${all.slice(0, 25).join('; ')}${all.length > 25 ? '; … (list_presets shows more)' : ''}.`,
   );
@@ -326,14 +347,14 @@ export const choosePrinter = command({
   name: 'choose_printer',
   title: 'Choose printer',
   description:
-    'Sets the printer and nozzle, for example “Bambu Lab A1 0.4 nozzle”. “A1” leaves the size of the nozzle as it is, and “0.6 nozzle” the printer. Quality preset and filaments switch to the ones that fit it; changed settings stay.',
+    'Sets the printer and nozzle, for example “Bambu Lab A1 0.4 nozzle”, “Prusa MK4S” or “Creality K1”. For a printer that isn’t in the list there are “Generic Klipper Printer” and “Generic Marlin Printer”. “A1” leaves the size of the nozzle as it is, and “0.6 nozzle” the printer. Quality preset and filaments switch to the ones that fit it; changed settings stay.',
   input: z.object({ printer: z.string() }),
   effect: 'modifies',
-  run({ printer }) {
-    const { catalog, project } = loaded();
+  async run({ printer }) {
     const { preset, changes } = findPreset('printer', printer, '');
+    await bring(loaded().catalog, preset);
+    const { schema, catalog, project } = loaded();
     const was = project.printer.preset;
-    const bedOf = (id: string) => (id ? catalog.values('machine', id).printable_area : []);
     const next: Project = {
       ...project,
       printer: { preset, changes },
@@ -348,21 +369,23 @@ export const choosePrinter = command({
         preset: catalog.counterpart('filament', f.preset, preset),
       })),
     };
-    const size = (id: string) => {
-      const pts = [bedOf(id) ?? []].flat().map((p) => p.split('x').map(Number));
-      return [Math.max(0, ...pts.map((p) => p[0])), Math.max(0, ...pts.map((p) => p[1]))];
-    };
-    const [a, b] = [size(was), size(preset)];
+    const to = bedFor(catalog, next.printer);
+    const from = was ? bedFor(catalog, project.printer) : to;
     // Keeps everything in the middle of a bed of another size.
     const items = next.items.map((i) => ({
       ...i,
       position: [
-        i.position[0] + (b[0] - a[0]) / 2,
-        i.position[1] + (b[1] - a[1]) / 2,
+        i.position[0] + (to.width - from.width) / 2,
+        i.position[1] + (to.depth - from.depth) / 2,
         i.position[2],
       ] as typeof i.position,
     }));
-    commit('Printer', { ...next, items });
+    // Another maker's plate is another one, too. Within Bambu Lab's printers people keep theirs.
+    const kept = catalog.hasPlates(preset) && (!was || catalog.hasPlates(was));
+    const bedType = [kept ? project.bedType : catalog.bedType(preset), firstBedType(schema)].find(
+      (b) => b && schema.options.curr_bed_type?.enumValues?.includes(b),
+    );
+    commit('Printer', { ...next, bedType: bedType ?? project.bedType, items });
     remember();
     return summary();
   },
@@ -499,14 +522,20 @@ export const setPurge = command({
     from: z.number().int().min(1).optional().describe('Filament number before the change'),
     to: z.number().int().min(1).optional().describe('Filament number after it'),
     mm3: z.number().min(0).max(1500).nullable().optional().describe('null: as calculated'),
-    factor: z.number().min(0).max(3).optional().describe('1 is as calculated'),
+    factor: z
+      .number()
+      .min(0)
+      .max(3)
+      .optional()
+      .describe('1 is as calculated, and usual for Bambu Lab’s printers. For others that is 0.3'),
   }),
   effect: 'modifies',
   run({ from, to, mm3, factor }) {
     const { schema, catalog, project } = loaded();
     const { filaments } = project;
     const volumes = { ...project.purge?.volumes };
-    let next = factor ?? project.purge?.factor ?? 1;
+    const usual = usualPurge(catalog.values('machine', project.printer.preset).printer_model);
+    let next = factor ?? project.purge?.factor ?? usual;
     if (from !== undefined || to !== undefined) {
       const [a, b] = [filaments[(from ?? 0) - 1], filaments[(to ?? 0) - 1]];
       if (!a || !b || a === b || mm3 === undefined)
@@ -517,10 +546,10 @@ export const setPurge = command({
       else volumes[purgePair(a, b)] = mm3;
     } else if (factor === undefined) {
       for (const k of Object.keys(volumes)) delete volumes[k];
-      next = 1;
+      next = usual;
     }
     const purge = {
-      ...(next !== 1 && { factor: next }),
+      ...(next !== usual && { factor: next }),
       ...(Object.keys(volumes).length && { volumes }),
     };
     commit(

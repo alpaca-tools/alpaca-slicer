@@ -1,6 +1,6 @@
 /** Turns the project's presets and changes into the one flat configuration the engine takes. */
 import type { Config, OptionDef, Schema } from '../engine/types.ts';
-import type { Catalog, PresetKind } from './catalog.ts';
+import { type Catalog, isBambu, type PresetKind } from './catalog.ts';
 import { at, bool, defaultOf, isList, list, num } from './values.ts';
 
 /** A chosen preset, what the opened file says about it, and what the user changed on top. */
@@ -30,6 +30,9 @@ export interface Purge {
   /** mm³ by `purgePair`, where it isn't the calculated volume. */
   volumes?: Record<string, number>;
 }
+
+/** Orca's own default is for printers that purge into a tower. Bambu Lab's throw all of it out. */
+export const usualPurge = (model: unknown): number => (isBambu(model) ? 1 : 0.3);
 
 /** Named by what is loaded, so a volume goes when one of the two filaments is another one. */
 export const purgePair = (from: FilamentChoice, to: FilamentChoice): string =>
@@ -111,8 +114,9 @@ export function resolve(schema: Schema, catalog: Catalog, setup: Setup): Config 
     return String(setup.purge?.volumes?.[pair] ?? volume);
   });
   out.flush_volumes_matrix = Array(nozzles).fill(volumes).flat();
-  // Orca's own default is 0.3, for printers that purge into a tower.
-  out.flush_multiplier = Array(nozzles).fill(String(setup.purge?.factor ?? 1));
+  out.flush_multiplier = Array(nozzles).fill(
+    String(setup.purge?.factor ?? usualPurge(out.printer_model)),
+  );
   if (list(out.flush_volumes_vector).length !== n * 2)
     out.flush_volumes_vector = Array(n * 2).fill('140');
   return out;

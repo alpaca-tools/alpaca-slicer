@@ -13,7 +13,7 @@ import { duration, estimate } from '../engine/result.ts';
 import { type Codes, coatOf, shapesOf } from '../paint/coat.ts';
 import { FORMAT, type Grid, type PlateView, packMesh, packPath, snap } from '../plate/pack.ts';
 import { inTurn } from '../project/events.ts';
-import { bedOf, isOutside } from '../project/import.ts';
+import { bedFor, isOutside } from '../project/import.ts';
 import { getMesh, itemBox, meshBox, newId, partOnPlate, sizeOf } from '../project/meshes.ts';
 import { itemsOn } from '../project/store.ts';
 import type { Item, Part } from '../project/types.ts';
@@ -114,7 +114,7 @@ const growth = (m: number[]) =>
 function bodiesOn(s: Loaded, items: Item[], plate: string): Pick<PlateView, 'meshes' | 'bodies'> {
   const { project, schema, catalog } = s;
   const config = configOf(schema, catalog, project);
-  const bed = bedOf(catalog.values('machine', project.printer.preset));
+  const bed = bedFor(catalog, project.printer);
   const bands = bandsOf(project, plate, schema, catalog);
   const inks = inksOf(project, 'color');
   const shapes = new Map<string, Shape>();
@@ -235,7 +235,7 @@ export const viewPlate: Command = {
     const items = itemsOn(project, plate.id).filter((i) => i.parts.some(solid));
     if (!items.length)
       throw new Error(`There is nothing on plate ${number} yet. Open a model first.`);
-    const { width, depth, height } = bedOf(catalog.values('machine', project.printer.preset));
+    const { width, depth, height } = bedFor(catalog, project.printer);
     const config = configOf(schema, catalog, project);
     const view: PlateView = {
       version: FORMAT,
@@ -248,6 +248,7 @@ export const viewPlate: Command = {
       ...bodiesOn(s, items, plate.id),
       ...(isFresh(plate.id) ? { path: layersOf(s, plate.id) } : {}),
       ...numbersOf(s, plate.id),
+      ...(catalog.isBambu(project.printer.preset) ? {} : { studio: false }),
       pauses: inTurn(config)
         ? []
         : describeEvents(plate.id)

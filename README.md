@@ -1,12 +1,12 @@
 <h1 align="center">Alpaca Slicer</h1>
 
 <p align="center">
-  <b>The 3D-printing slicer that is made for agents.</b><br>
-  Claude slices on your computer, with a window or without. Or do it yourself, right in your browser.
+  <b>The easy 3D-printing slicer, for you and for your agent.</b><br>
+  Click it together in your browser, or tell Claude what you want. For Bambu Lab, Prusa, Creality and many more.
 </p>
 
 <p align="center">
-  <a href="#add-it-to-your-agent"><b>Add it to your agent</b></a> · <a href="https://slicer.alpacatools.org/"><b>Open it in your browser</b></a>
+  <a href="https://slicer.alpacatools.org/"><b>Open it in your browser</b></a> · <a href="#add-it-to-your-agent"><b>Add it to your agent</b></a>
 </p>
 
 <p align="center">
@@ -23,22 +23,49 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-blue" alt="AGPL-3.0 license"></a>
 </p>
 
-_“Open the newest model in my downloads, make its hook stronger and slice it.”_ That is all it takes. Alpaca Slicer
-is an [MCP](https://modelcontextprotocol.io) server first: everything it can do is there for Claude and other
-agents, not just a button that starts a slicer. They measure the model, choose the settings, look at the result
-from all sides and say what it costs in time and filament.
+Slicers have hundreds of settings, and most prints need three of them. Alpaca Slicer shows you those, and keeps the
+rest where you find it. There are two ways to use it, and you can change between them in the middle of a print:
 
-- **It runs on your computer.** Your files stay there, and it reaches Bambu Studio and your printers.
-- **You choose how much you see.** Watch every step in your browser and undo what you don't like, or let the agent
-  work without a window and get the plate shown in the conversation.
-- **It is a light slicer in the browser, too.** [Open the page](https://slicer.alpacatools.org/), drop a file, print.
-  No agent, no install, no account.
+- **Do it yourself.** [Open the page](https://slicer.alpacatools.org/) and drop a file. Your print is one sentence:
+  _Print on A1 in PLA Basic with 0.20 mm layers, 2 walls, 15 % grid infill, no supports and a brim if needed._ Click a
+  word to change it, and the layers follow at once. No install, no account.
+- **Let your agent do it.** _“Open the newest model in my downloads, make its hook stronger and slice it.”_ Everything
+  that you can click is there for Claude and other agents, too, over [MCP](https://modelcontextprotocol.io). They
+  measure the model, choose the settings, look at the result from all sides and say what it costs in time and filament.
+
+Both work on the same plate. You see every step of your agent, can undo it, and go on by yourself. And your files stay
+on your computer either way.
 
 The exact slice comes from the engine of [OrcaSlicer](https://github.com/OrcaSlicer/OrcaSlicer), compiled for the
 browser, with all of its settings.
 
 > [!NOTE]
-> This is an early version. Look through the layers before you print.
+> This is an early version. Look through the layers before you print, above all on a printer that isn't from Bambu
+> Lab: those are new here. A test cube was sliced and checked for every one of them, but not printed.
+
+## Just open it
+
+[slicer.alpacatools.org](https://slicer.alpacatools.org/) is the whole slicer as a page. The layers that follow your
+clicks are a quick preview; the exact slice replaces them a moment later, and only that one goes to your printer. All
+other settings stay out of the way until you search for them.
+
+Your models never leave your computer. There is no upload, and after the first visit it works offline.
+
+## Your printer
+
+Alpaca Slicer has the profiles that OrcaSlicer comes with: all printers of Bambu Lab, and more than 300 models of others,
+like Prusa, Creality, Elegoo, Anycubic, Qidi, Sovol, Voron, Artillery, Snapmaker and Anker. If yours is missing, take
+“Generic Klipper Printer” or “Generic Marlin Printer” and set the size of its bed.
+
+|                                  | Bambu Lab                           | Others                          |
+| -------------------------------- | ----------------------------------- | ------------------------------- |
+| Slices, with all tools           | yes                                 | yes                             |
+| Saves for the printer            | `.gcode.3mf` or G-code              | G-code                          |
+| Sends it there                   | [yes](#with-your-bambu-lab-printer) | not yet, so copy the file to it |
+| Knows which filaments are loaded | [yes](#with-your-bambu-lab-printer) | not yet                         |
+
+Not there yet: printers with a round bed, with several nozzles or tool heads, with a belt, and those that count from the
+middle of their bed, like the Flashforge Adventurer 5M.
 
 ## Add it to your agent
 
@@ -86,7 +113,8 @@ window**. On Linux without a screen, like on a server or in a container, it work
 - **Tools.** `open_model` opens a file from your computer or the web. `run_commands` does what you can click, several
   steps at once, and `describe_commands` explains the steps. `get_project` and `take_picture` look at what is there:
   sizes, settings, times and grams, and the models or the layers from any side, with rulers to measure by.
-  `save_file` saves the plate or the project, and never replaces a file. `open_in_bambu_studio` opens the plate there.
+  `save_file` saves the plate or the project, and never replaces a file. `open_in_bambu_studio` opens the plate there,
+  if it is for one of Bambu Lab's printers.
 - **A view of the plate**, right in the conversation. Where the program has
   [MCP Apps](https://github.com/modelcontextprotocol/ext-apps), `show_plate` lets you turn the plate, go through its
   layers and save it. Elsewhere your agent gets a picture. Without a window, that is a file as well, and your agent can
@@ -94,7 +122,7 @@ window**. On Linux without a screen, like on a server or in a container, it work
 - **Skills** that say how to do things well: slicing a model from start to end, making parts stronger, supports and
   overhangs, printing in colours, and fine-tuning the quality. They come over MCP. Programs that don't know skills
   yet read them with `get_guide`.
-- **Your printers**, once [they are set up](#with-your-printers): `list_printers`, `save_to_printer` and `start_print`.
+- **Your Bambu Lab printers**, once [they are set up](#with-your-bambu-lab-printer): `list_printers`, `save_to_printer` and `start_print`.
   A print only starts when you say yes to it, in the slicer or, without a window, in a form of your agent's program.
   If that program has no such forms, it doesn't start.
 
@@ -120,15 +148,6 @@ await alpaca.run('paint_object', { filament: 2, facing: 'up' });
 await alpaca.run('slice');
 ```
 
-## Or just open it
-
-[slicer.alpacatools.org](https://slicer.alpacatools.org/) is the whole slicer as a page. Your print is one sentence:
-_Print on A1 in PLA Basic with 0.20 mm layers, 2 walls, 15 % grid infill, no supports and a brim if needed._ Click a
-word to change it, and the layers follow at once. That is a quick preview; the exact slice replaces it a moment later,
-and only that one goes to your printer. All other settings stay out of the way until you search for them.
-
-Your models never leave your computer. There is no account and no upload, and after the first visit it works offline.
-
 ## What it does
 
 For you and for agents alike:
@@ -146,7 +165,7 @@ For you and for agents alike:
 
 - Opens 3MF, STL and OBJ. Projects from Bambu Studio, OrcaSlicer and MakerWorld keep their plates, colours
   and the settings of their designer.
-- Prints on Bambu Lab printers. The profiles are the ones OrcaSlicer comes with.
+- Knows [the printers of many makers](#your-printer), with the profiles that OrcaSlicer comes with.
 - Moves, turns, scales and arranges models, lays them on a face, or finds the side that prints best.
 - Puts several objects on one plate, or on several plates in one project. Each plate is sliced and saved by
   itself.
@@ -163,11 +182,11 @@ For you and for agents alike:
   or keep them away. They go along when the object moves, turns or grows.
 - Cuts models in two, straight or at a slant, with pins, pegs or snaps to put them together again.
 - Shows every layer by line type, speed, layer time, filament, height or width.
-- Saves `.gcode.3mf` for the printer, plain G-code, or the project as 3MF.
-- [On your computer](#with-your-printers) it also hands the plate to Bambu Studio or to your printer, and
-  knows which filaments are loaded.
+- Saves the file for your printer, or the project as 3MF.
+- [On your computer](#with-your-bambu-lab-printer) it also hands the plate to Bambu Studio or to your Bambu Lab
+  printer, and knows which filaments are loaded.
 
-## With your printers
+## With your Bambu Lab printer
 
 A website can't reach Bambu Studio or your printers. Your agent's slicer can, because it runs on your computer. So can
 the same app without an agent. You need [Node.js](https://nodejs.org) 22.18 or newer:
@@ -224,11 +243,12 @@ npm run dev
 ```
 
 `npm test` runs the unit tests, `npm run test:e2e` the browser tests against the build from `npm run build`.
-`node scripts/slice.ts file.3mf` slices without a browser, `node scripts/measure.ts` measures the speed, and
+`node scripts/slice.ts file.3mf` slices without a browser, `node scripts/printers.ts` slices a cube for every
+printer and checks the G-code, `node scripts/measure.ts` measures the speed, and
 `node scripts/pictures.ts` makes the pictures on this page. The alpacas are ours, from `scripts/alpaca.ts`, and
 free to use for anything ([CC0](https://creativecommons.org/publicdomain/zero/1.0/)).
 
 ## License
 
 [AGPL-3.0-or-later](LICENSE), like OrcaSlicer. [NOTICE.md](NOTICE.md) names the projects it is built on.
-Alpaca Slicer is not affiliated with Bambu Lab, OrcaSlicer or Prusa Research.
+Alpaca Slicer is not affiliated with OrcaSlicer, Bambu Lab, Prusa Research or any other maker of printers.
